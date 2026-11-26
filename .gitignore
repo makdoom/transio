@@ -1,0 +1,14 @@
+# Local agent & planning files
+.scratch/
+docs/
+AGENTS.md
+GLOSSARY.md
+
+# Dependencies & build outputs
+node_modules/
+dist/
+
+# Environment variables
+.env
+.env.*
+!.env.example
