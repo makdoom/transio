@@ -1,22 +1,18 @@
 import { render, screen } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { apiClient } from './lib/api';
 
 describe('App health status', () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
-  it('displays connected API and database status when /api/health succeeds', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ status: 'ok', database: 'connected' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      ),
-    );
+  it('displays connected API and database status when /health succeeds', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { status: 'ok', database: 'connected' },
+    });
 
     render(<App />);
 
@@ -24,16 +20,16 @@ describe('App health status', () => {
     expect(screen.getByText(/database: connected/i)).toBeInTheDocument();
   });
 
-  it('displays an error status when /api/health fails', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ status: 'error', database: 'disconnected' }), {
-          status: 503,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      ),
-    );
+  it('displays an error status when /health fails', async () => {
+    const error = new AxiosError('Service Unavailable', 'ERR_BAD_RESPONSE', undefined, undefined, {
+      status: 503,
+      statusText: 'Service Unavailable',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: { status: 'error', database: 'disconnected' },
+    });
+
+    vi.spyOn(apiClient, 'get').mockRejectedValue(error);
 
     render(<App />);
 

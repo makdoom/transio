@@ -3,6 +3,7 @@
 docs/
 AGENTS.md
 GLOSSARY.md
+CODING_STANDARDS.md
 
 # Dependencies & build outputs
 node_modules/

@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -7,13 +8,12 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { apiClient } from '@/lib/api';
 
 interface HealthStatus {
   status: 'ok' | 'error';
   database: 'connected' | 'disconnected';
 }
-
-const API_BASE_URL = import.meta.env.VITE_API_URL ?? '/api';
 
 export default function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
@@ -24,14 +24,17 @@ export default function App() {
 
     async function fetchHealth() {
       try {
-        const response = await fetch(`${API_BASE_URL}/health`);
-        const data = (await response.json()) as HealthStatus;
+        const { data } = await apiClient.get<HealthStatus>('/health');
         if (!cancelled) {
           setHealth(data);
         }
-      } catch {
+      } catch (error) {
         if (!cancelled) {
-          setHealth({ status: 'error', database: 'disconnected' });
+          if (axios.isAxiosError<HealthStatus>(error) && error.response?.data) {
+            setHealth(error.response.data);
+          } else {
+            setHealth({ status: 'error', database: 'disconnected' });
+          }
         }
       } finally {
         if (!cancelled) {
