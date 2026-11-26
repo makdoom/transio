@@ -1,0 +1,102 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from './app.js';
+import { createDb, DEFAULT_DATABASE_URL } from './db/index.js';
+import { createInMemoryStorage } from './storage/in-memory-storage.js';
+
+const DATABASE_URL = process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
+
+describe('Shares API', () => {
+  const { db, client } = createDb(DATABASE_URL);
+  const storage = createInMemoryStorage();
+  const app = buildApp({ db, storage });
+
+  beforeAll(async () => {
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await client.end();
+  });
+
+  it('POST /shares creates a pending Share and returns shareToken and presigned putUrl', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: {
+        ciphertextSizeBytes: 1024,
+        encryptedMetadata: 'iv:ciphertext-metadata',
+      },
+    });
+
+    expect(response.statusCode).toBe(201);
+    const body = response.json() as {
+      shareToken: string;
+      putUrl: string;
+      expiresAt: string;
+    };
+    expect(body.shareToken).toMatch(/^[A-Za-z0-9_-]{16,}$/);
+    expect(body.putUrl).toContain(body.shareToken);
+    const expiresAtMs = new Date(body.expiresAt).getTime();
+    const expectedMs = Date.now() + 24 * 60 * 60 * 1000;
+    expect(Math.abs(expiresAtMs - expectedMs)).toBeLessThan(60_000);
+  });
+
+  it('POST /shares rejects invalid ciphertextSizeBytes and missing encryptedMetadata', async () => {
+    const zeroBytes = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: { ciphertextSizeBytes: 0, encryptedMetadata: 'iv:meta' },
+    });
+    expect(zeroBytes.statusCode).toBe(400);
+
+    const tooLarge = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: {
+        ciphertextSizeBytes: 100 * 1024 * 1024 + 2048,
+        encryptedMetadata: 'iv:meta',
+      },
+    });
+    expect(tooLarge.statusCode).toBe(400);
+
+    const missingMetadata = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: { ciphertextSizeBytes: 512, encryptedMetadata: '' },
+    });
+    expect(missingMetadata.statusCode).toBe(400);
+  });
+
+  it('POST /shares/:token/complete transitions a pending Share to active', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: {
+        ciphertextSizeBytes: 2048,
+        encryptedMetadata: 'iv:ciphertext-metadata',
+      },
+    });
+    const { shareToken } = createResponse.json() as { shareToken: string };
+
+    const completeResponse = await app.inject({
+      method: 'POST',
+      url: `/shares/${shareToken}/complete`,
+    });
+
+    expect(completeResponse.statusCode).toBe(200);
+    expect(completeResponse.json()).toEqual({
+      shareToken,
+      status: 'active',
+    });
+  });
+
+  it('POST /shares/:token/complete returns 404 when Share Token does not exist', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/shares/nonexistent-token-123456/complete',
+    });
+
+    expect(response.statusCode).toBe(404);
+  });
+});

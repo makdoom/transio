@@ -2,18 +2,23 @@ import cors from '@fastify/cors';
 import { sql } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Database } from './db/index.js';
+import { registerShareRoutes } from './routes/shares.js';
+import { createInMemoryStorage } from './storage/in-memory-storage.js';
+import type { StoragePort } from './storage/storage-port.js';
 
 export interface BuildAppOptions {
   db: Database;
+  storage?: StoragePort;
   corsOrigin?: string | boolean;
   logger?: boolean;
 }
 
 /**
- * Builds the Fastify application instance with CORS and health routes.
+ * Builds the Fastify application instance with CORS, health, and share routes.
  */
 export function buildApp({
   db,
+  storage = createInMemoryStorage(),
   corsOrigin = true,
   logger = false,
 }: BuildAppOptions): FastifyInstance {
@@ -38,6 +43,8 @@ export function buildApp({
       });
     }
   });
+
+  registerShareRoutes(app, { db, storage });
 
   return app;
 }

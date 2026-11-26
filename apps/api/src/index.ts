@@ -1,14 +1,30 @@
 import { buildApp } from './app.js';
 import { createDb, DEFAULT_DATABASE_URL } from './db/index.js';
+import { createInMemoryStorage } from './storage/in-memory-storage.js';
+import { createR2Storage } from './storage/r2-storage.js';
 
 const DATABASE_URL = process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
 const API_PORT = Number(process.env.API_PORT ?? 3001);
 const API_HOST = process.env.API_HOST ?? '0.0.0.0';
 const CORS_ORIGIN = process.env.CORS_ORIGIN ?? 'http://localhost:5173';
 
+const storage =
+  process.env.R2_ACCOUNT_ID &&
+  process.env.R2_ACCESS_KEY_ID &&
+  process.env.R2_SECRET_ACCESS_KEY &&
+  process.env.R2_BUCKET_NAME
+    ? createR2Storage({
+        accountId: process.env.R2_ACCOUNT_ID,
+        accessKeyId: process.env.R2_ACCESS_KEY_ID,
+        secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+        bucketName: process.env.R2_BUCKET_NAME,
+      })
+    : createInMemoryStorage();
+
 const { db, client } = createDb(DATABASE_URL);
 const app = buildApp({
   db,
+  storage,
   corsOrigin: CORS_ORIGIN,
   logger: true,
 });
