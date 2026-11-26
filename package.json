@@ -1,0 +1,15 @@
+{
+  "name": "transio",
+  "private": true,
+  "packageManager": "pnpm@12.14.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @transio/api dev",
+    "dev:web": "pnpm --filter @transio/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}
