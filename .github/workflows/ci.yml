@@ -45,4 +45,6 @@ jobs:
 
       - run: pnpm build
 
+      - run: pnpm --filter @transio/api db:push --force
+
       - run: pnpm test
