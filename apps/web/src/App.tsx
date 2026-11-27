@@ -1,4 +1,3 @@
-import axios from 'axios';
 import {
   AlertCircle,
   Check,
@@ -12,7 +11,11 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'r
 import { RecipientShareView } from '@/components/RecipientShareView';
 import { ShareQrCode } from '@/components/ShareQrCode';
 import { Badge } from '@/components/ui/badge';
-import { apiClient } from '@/lib/api';
+import {
+  axiosShareTransport,
+  type HealthStatus,
+  type ShareTransport,
+} from '@/lib/share-transport';
 import {
   createEncryptedShare,
   parseShareLocation,
@@ -20,11 +23,6 @@ import {
   type CreatedShare,
   type CreateShareStage,
 } from '@/lib/shares';
-
-interface HealthStatus {
-  status: 'ok' | 'error';
-  database: 'connected' | 'disconnected';
-}
 
 function formatExpiryTimestamp(isoString: string): string | null {
   const date = new Date(isoString);
@@ -45,7 +43,11 @@ const STAGE_LABELS: Record<CreateShareStage, string> = {
   completing: 'Activating Share...',
 };
 
-export default function App() {
+export interface AppProps {
+  transport?: ShareTransport;
+}
+
+export default function App({ transport = axiosShareTransport }: AppProps) {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [loadingHealth, setLoadingHealth] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -70,17 +72,13 @@ export default function App() {
 
     async function fetchHealth() {
       try {
-        const { data } = await apiClient.get<HealthStatus>('/health');
+        const data = await transport.checkHealth();
         if (!cancelled) {
           setHealth(data);
         }
-      } catch (error) {
+      } catch {
         if (!cancelled) {
-          if (axios.isAxiosError<HealthStatus>(error) && error.response?.data) {
-            setHealth(error.response.data);
-          } else {
-            setHealth({ status: 'error', database: 'disconnected' });
-          }
+          setHealth({ status: 'error', database: 'disconnected' });
         }
       } finally {
         if (!cancelled) {
@@ -94,7 +92,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [transport]);
 
   async function processFile(file: File) {
     const validationError = validateShareFile(file);
@@ -115,6 +113,7 @@ export default function App() {
       const result = await createEncryptedShare(file, {
         onStageChange: setStage,
         onProgress: setUploadProgress,
+        transport,
       });
       setShareResult(result);
     } catch (error) {
@@ -247,6 +246,7 @@ export default function App() {
             <RecipientShareView
               shareToken={recipientLocation.shareToken}
               decryptionKey={recipientLocation.decryptionKey}
+              transport={transport}
             />
           ) : (
             <section className="rounded-lg border border-border bg-card shadow-lg">

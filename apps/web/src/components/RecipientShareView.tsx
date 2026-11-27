@@ -10,6 +10,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
+  axiosShareTransport,
+  type ShareDetails,
+  type ShareTransport,
+} from '@/lib/share-transport';
+import {
   downloadAndDecryptShare,
   fetchShareDetails,
   ShareError,
@@ -17,13 +22,13 @@ import {
   triggerBrowserDownload,
   type DecryptedShareFile,
   type DownloadShareStage,
-  type ShareDetails,
   type ShareErrorCode,
 } from '@/lib/shares';
 
 interface RecipientShareViewProps {
   shareToken: string;
   decryptionKey: string;
+  transport?: ShareTransport;
 }
 
 function formatBytes(bytes: number): string {
@@ -106,7 +111,11 @@ const ERROR_META: Record<ShareErrorCode, ErrorMeta> = {
   },
 };
 
-export function RecipientShareView({ shareToken, decryptionKey }: RecipientShareViewProps) {
+export function RecipientShareView({
+  shareToken,
+  decryptionKey,
+  transport = axiosShareTransport,
+}: RecipientShareViewProps) {
   const [loading, setLoading] = useState(true);
   const [shareDetails, setShareDetails] = useState<ShareDetails | null>(null);
   const [shareError, setShareError] = useState<ShareError | null>(null);
@@ -122,7 +131,7 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
       setLoading(true);
       setShareError(null);
       try {
-        const details = await fetchShareDetails(shareToken);
+        const details = await fetchShareDetails(shareToken, transport);
         if (!cancelled) {
           setShareDetails(details);
           if (!decryptionKey) {
@@ -150,7 +159,7 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
     return () => {
       cancelled = true;
     };
-  }, [shareToken, decryptionKey]);
+  }, [shareToken, decryptionKey, transport]);
 
   async function handleDownloadAndDecrypt() {
     if (!shareDetails || downloading) {
@@ -166,6 +175,7 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
       const file = await downloadAndDecryptShare(shareDetails, decryptionKey, {
         onStageChange: setStage,
         onProgress: setProgress,
+        transport,
       });
       setDecryptedFile(file);
       triggerBrowserDownload(file);

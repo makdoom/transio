@@ -1,15 +1,15 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import axios, { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { apiClient } from './lib/api';
 import {
   decryptMetadata,
   encryptBlob,
   encryptMetadata,
   generateDecryptionKey,
 } from './lib/crypto';
+import { ShareError } from './lib/shares';
+import { createInMemoryShareTransport } from './test/in-memory-share-transport';
 
 describe('App health status', () => {
   afterEach(() => {
@@ -18,28 +18,20 @@ describe('App health status', () => {
   });
 
   it('displays connected API and database status when /health succeeds', async () => {
-    vi.spyOn(apiClient, 'get').mockResolvedValue({
-      data: { status: 'ok', database: 'connected' },
-    });
+    const transport = createInMemoryShareTransport();
 
-    render(<App />);
+    render(<App transport={transport} />);
 
     expect(await screen.findByText(/api: ok/i)).toBeInTheDocument();
     expect(screen.getByText(/database: connected/i)).toBeInTheDocument();
   });
 
   it('displays an error status when /health fails', async () => {
-    const error = new AxiosError('Service Unavailable', 'ERR_BAD_RESPONSE', undefined, undefined, {
-      status: 503,
-      statusText: 'Service Unavailable',
-      headers: {},
-      config: { headers: new AxiosHeaders() },
-      data: { status: 'error', database: 'disconnected' },
+    const transport = createInMemoryShareTransport({
+      checkHealth: async () => ({ status: 'error', database: 'disconnected' }),
     });
 
-    vi.spyOn(apiClient, 'get').mockRejectedValue(error);
-
-    render(<App />);
+    render(<App transport={transport} />);
 
     expect(await screen.findByText(/api: error/i)).toBeInTheDocument();
     expect(screen.getByText(/database: disconnected/i)).toBeInTheDocument();
@@ -54,35 +46,9 @@ describe('Sender Share creation', () => {
 
   it('encrypts a selected file, uploads to presigned PUT URL, completes Share, and displays Share Link with #fragment', async () => {
     const user = userEvent.setup();
+    const transport = createInMemoryShareTransport();
 
-    vi.spyOn(apiClient, 'get').mockResolvedValue({
-      data: { status: 'ok', database: 'connected' },
-    });
-
-    const postSpy = vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
-      if (url === '/shares') {
-        return {
-          data: {
-            shareToken: 'tok_e2ee_1234567890',
-            putUrl: 'https://storage.local/shares/tok_e2ee_1234567890',
-            expiresAt: '2026-11-27T23:00:00.000Z',
-          },
-        };
-      }
-      if (url === '/shares/tok_e2ee_1234567890/complete') {
-        return {
-          data: {
-            shareToken: 'tok_e2ee_1234567890',
-            status: 'active',
-          },
-        };
-      }
-      throw new Error(`Unexpected POST ${url}`);
-    });
-
-    const putSpy = vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
-
-    render(<App />);
+    render(<App transport={transport} />);
 
     const fileInput = await screen.findByLabelText(/choose file/i);
     const file = new File(['top secret content'], 'notes.txt', { type: 'text/plain' });
@@ -91,99 +57,58 @@ describe('Sender Share creation', () => {
     const shareLinkInput = await screen.findByLabelText(/share link/i);
     const shareLink = (shareLinkInput as HTMLInputElement).value;
 
-    expect(shareLink).toMatch(/\/s\/tok_e2ee_1234567890#[A-Za-z0-9_-]{43}$/);
+    expect(shareLink).toMatch(/\/s\/tok_mem_1_1234567890#[A-Za-z0-9_-]{43}$/);
     const decryptionKey = shareLink.split('#')[1] ?? '';
 
-    await waitFor(() => {
-      expect(postSpy).toHaveBeenCalledWith('/shares', expect.objectContaining({
-        ciphertextSizeBytes: expect.any(Number),
-        encryptedMetadata: expect.any(String),
-      }));
-    });
-
-    const createPayload = postSpy.mock.calls[0]?.[1] as {
-      ciphertextSizeBytes: number;
-      encryptedMetadata: string;
-    };
-    expect(createPayload.encryptedMetadata).not.toContain('notes.txt');
-    const decryptedMetadata = await decryptMetadata(createPayload.encryptedMetadata, decryptionKey);
+    const createPayload = transport.createdPayloads[0];
+    expect(createPayload).toBeDefined();
+    expect(createPayload?.encryptedMetadata).not.toContain('notes.txt');
+    const decryptedMetadata = await decryptMetadata(
+      createPayload!.encryptedMetadata,
+      decryptionKey,
+    );
     expect(decryptedMetadata).toEqual({ filename: 'notes.txt', mimeType: 'text/plain' });
 
-    expect(putSpy).toHaveBeenCalledWith(
-      'https://storage.local/shares/tok_e2ee_1234567890',
-      expect.any(Uint8Array),
-      expect.objectContaining({
-        headers: { 'Content-Type': 'application/octet-stream' },
-      }),
-    );
-    expect(postSpy).toHaveBeenCalledWith('/shares/tok_e2ee_1234567890/complete');
+    expect(transport.uploadedUrls).toEqual(['https://storage.local/shares/tok_mem_1_1234567890']);
+    expect(transport.completedTokens).toEqual(['tok_mem_1_1234567890']);
   });
 
   it('rejects empty (0-byte) and over-100 MB files with a clear validation error without uploading', async () => {
     const user = userEvent.setup();
+    const transport = createInMemoryShareTransport();
 
-    vi.spyOn(apiClient, 'get').mockResolvedValue({
-      data: { status: 'ok', database: 'connected' },
-    });
-    const postSpy = vi.spyOn(apiClient, 'post');
-    const putSpy = vi.spyOn(axios, 'put');
-
-    render(<App />);
+    render(<App transport={transport} />);
 
     const fileInput = await screen.findByLabelText(/choose file/i);
     const emptyFile = new File([], 'empty.txt', { type: 'text/plain' });
     await user.upload(fileInput, emptyFile);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/empty|0 bytes/i);
-    expect(postSpy).not.toHaveBeenCalled();
-    expect(putSpy).not.toHaveBeenCalled();
+    expect(transport.createdPayloads).toHaveLength(0);
+    expect(transport.uploadedUrls).toHaveLength(0);
 
     const oversizedFile = new File(['x'], 'huge.bin', { type: 'application/octet-stream' });
     Object.defineProperty(oversizedFile, 'size', { value: 100 * 1024 * 1024 + 1 });
     await user.upload(fileInput, oversizedFile);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/100 mb/i);
-    expect(postSpy).not.toHaveBeenCalled();
-    expect(putSpy).not.toHaveBeenCalled();
+    expect(transport.createdPayloads).toHaveLength(0);
+    expect(transport.uploadedUrls).toHaveLength(0);
   });
 
   it('displays live upload progress while transferring the Encrypted Blob to R2', async () => {
     const user = userEvent.setup();
-
-    vi.spyOn(apiClient, 'get').mockResolvedValue({
-      data: { status: 'ok', database: 'connected' },
+    let resolveUpload!: () => void;
+    const transport = createInMemoryShareTransport({
+      uploadEncryptedBlob: async (_putUrl, _blob, onProgress) => {
+        onProgress?.(45);
+        return new Promise((resolve) => {
+          resolveUpload = resolve;
+        });
+      },
     });
 
-    vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
-      if (url === '/shares') {
-        return {
-          data: {
-            shareToken: 'tok_progress_123456',
-            putUrl: 'https://storage.local/shares/tok_progress_123456',
-            expiresAt: '2026-11-27T23:00:00.000Z',
-          },
-        };
-      }
-      if (url === '/shares/tok_progress_123456/complete') {
-        return { data: { shareToken: 'tok_progress_123456', status: 'active' } };
-      }
-      throw new Error(`Unexpected POST ${url}`);
-    });
-
-    let resolvePut!: (value: { status: number }) => void;
-    vi.spyOn(axios, 'put').mockImplementation(async (_url, _data, config) => {
-      config?.onUploadProgress?.({
-        loaded: 45,
-        total: 100,
-        bytes: 45,
-        lengthComputable: true,
-      } as never);
-      return new Promise((resolve) => {
-        resolvePut = resolve;
-      });
-    });
-
-    render(<App />);
+    render(<App transport={transport} />);
 
     const fileInput = await screen.findByLabelText(/choose file/i);
     const file = new File(['progress payload'], 'report.pdf', { type: 'application/pdf' });
@@ -193,7 +118,7 @@ describe('Sender Share creation', () => {
     expect(progressbar).toHaveAttribute('aria-valuenow', '45');
     expect(screen.getByText(/45%/)).toBeInTheDocument();
 
-    resolvePut({ status: 200 });
+    resolveUpload();
     expect(await screen.findByLabelText(/share link/i)).toBeInTheDocument();
   });
 
@@ -205,27 +130,17 @@ describe('Sender Share creation', () => {
       configurable: true,
     });
 
-    vi.spyOn(apiClient, 'get').mockResolvedValue({
-      data: { status: 'ok', database: 'connected' },
+    const fixedExpiresAt = '2026-11-28T21:00:00.000Z';
+    const transport = createInMemoryShareTransport({
+      createShare: async () => ({
+        shareToken: 'tok_copy_1234567890',
+        putUrl: 'https://storage.local/shares/tok_copy_1234567890',
+        expiresAt: fixedExpiresAt,
+      }),
+      completeShare: async () => {},
     });
-    vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
-      if (url === '/shares') {
-        return {
-          data: {
-            shareToken: 'tok_copy_1234567890',
-            putUrl: 'https://storage.local/shares/tok_copy_1234567890',
-            expiresAt: '2026-11-28T21:00:00.000Z',
-          },
-        };
-      }
-      if (url === '/shares/tok_copy_1234567890/complete') {
-        return { data: { shareToken: 'tok_copy_1234567890', status: 'active' } };
-      }
-      throw new Error(`Unexpected POST ${url}`);
-    });
-    vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
 
-    render(<App />);
+    render(<App transport={transport} />);
 
     const fileInput = await screen.findByLabelText(/choose file/i);
     await user.upload(fileInput, new File(['hello'], 'hello.txt', { type: 'text/plain' }));
@@ -236,9 +151,11 @@ describe('Sender Share creation', () => {
       day: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-    }).format(new Date('2026-11-28T21:00:00.000Z'));
+    }).format(new Date(fixedExpiresAt));
     expect(screen.getByText(/expires in 24 hours/i)).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(expectedTime.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
+    expect(
+      screen.getByText(new RegExp(expectedTime.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))),
+    ).toBeInTheDocument();
 
     const copyButton = screen.getByRole('button', { name: /copy share link/i });
     await user.click(copyButton);
@@ -250,35 +167,16 @@ describe('Sender Share creation', () => {
   it('renders a local scannable QR code encoding the full Share Link with #fragment and makes no external requests', async () => {
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const transport = createInMemoryShareTransport();
 
-    vi.spyOn(apiClient, 'get').mockResolvedValue({
-      data: { status: 'ok', database: 'connected' },
-    });
-    vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
-      if (url === '/shares') {
-        return {
-          data: {
-            shareToken: 'tok_qr_1234567890',
-            putUrl: 'https://storage.local/shares/tok_qr_1234567890',
-            expiresAt: '2026-11-28T21:00:00.000Z',
-          },
-        };
-      }
-      if (url === '/shares/tok_qr_1234567890/complete') {
-        return { data: { shareToken: 'tok_qr_1234567890', status: 'active' } };
-      }
-      throw new Error(`Unexpected POST ${url}`);
-    });
-    vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
-
-    render(<App />);
+    render(<App transport={transport} />);
 
     const fileInput = await screen.findByLabelText(/choose file/i);
     await user.upload(fileInput, new File(['qr payload'], 'secret.txt', { type: 'text/plain' }));
 
     const shareLinkInput = (await screen.findByLabelText(/share link/i)) as HTMLInputElement;
     const shareLink = shareLinkInput.value;
-    expect(shareLink).toMatch(/\/s\/tok_qr_1234567890#[A-Za-z0-9_-]{43}$/);
+    expect(shareLink).toMatch(/\/s\/tok_mem_1_1234567890#[A-Za-z0-9_-]{43}$/);
 
     const qrCode = screen.getByRole('img', { name: /share qr code/i });
     expect(qrCode.tagName.toLowerCase()).toBe('svg');
@@ -307,33 +205,14 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
     window.history.replaceState({}, '', `/s/tok_recipient_123456#${key}`);
 
-    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000 + 30 * 60 * 1000).toISOString();
-
-    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
-      if (url === '/health') {
-        return { data: { status: 'ok', database: 'connected' } };
-      }
-      if (url === '/shares/tok_recipient_123456') {
-        return {
-          data: {
-            encryptedMetadata,
-            ciphertextSizeBytes: encryptedBlob.byteLength,
-            expiresAt,
-            getUrl: 'https://storage.local/shares/tok_recipient_123456',
-          },
-        };
-      }
-      throw new Error(`Unexpected GET ${url}`);
-    });
-
-    const axiosGetSpy = vi.spyOn(axios, 'get').mockImplementation(async (_url, config) => {
-      config?.onDownloadProgress?.({
-        loaded: encryptedBlob.byteLength,
-        total: encryptedBlob.byteLength,
-        bytes: encryptedBlob.byteLength,
-        lengthComputable: true,
-      });
-      return { data: encryptedBlob.buffer };
+    const transport = createInMemoryShareTransport();
+    transport.seedShare({
+      shareToken: 'tok_recipient_123456',
+      status: 'active',
+      encryptedMetadata,
+      ciphertextSizeBytes: encryptedBlob.byteLength,
+      expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000 + 30 * 60 * 1000).toISOString(),
+      blob: encryptedBlob.buffer,
     });
 
     const originalCreateObjectUrl = URL.createObjectURL;
@@ -347,26 +226,17 @@ describe('Recipient Share Page & Download + Decrypt', () => {
       .mockImplementation(() => {});
 
     try {
-      render(<App />);
+      render(<App transport={transport} />);
 
       const downloadButton = await screen.findByRole('button', { name: /download & decrypt/i });
       expect(screen.getByText(new RegExp(`${encryptedBlob.byteLength}\\s*B`, 'i'))).toBeInTheDocument();
       expect(screen.getByText(/2h (29|30)m remaining/i)).toBeInTheDocument();
-      expect(axiosGetSpy).not.toHaveBeenCalled();
+      expect(transport.downloadedUrls).toHaveLength(0);
 
       await user.click(downloadButton);
 
-      await waitFor(() => {
-        expect(axiosGetSpy).toHaveBeenCalledWith(
-          'https://storage.local/shares/tok_recipient_123456',
-          expect.objectContaining({
-            responseType: 'arraybuffer',
-            onDownloadProgress: expect.any(Function),
-          }),
-        );
-      });
-
       expect(await screen.findByText('confidential.txt')).toBeInTheDocument();
+      expect(transport.downloadedUrls).toEqual(['https://storage.local/shares/tok_recipient_123456']);
       expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
       const savedBlob = createObjectUrlSpy.mock.calls[0]?.[0] as Blob;
       expect(savedBlob).toBeInstanceOf(Blob);
@@ -381,24 +251,9 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
   it('shows a distinct error state when the Share is missing or incomplete (404)', async () => {
     window.history.replaceState({}, '', '/s/tok_missing_123456#somekey');
+    const transport = createInMemoryShareTransport();
 
-    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
-      if (url === '/health') {
-        return { data: { status: 'ok', database: 'connected' } };
-      }
-      if (url === '/shares/tok_missing_123456') {
-        throw new AxiosError('Not Found', 'ERR_BAD_REQUEST', undefined, undefined, {
-          status: 404,
-          statusText: 'Not Found',
-          headers: {},
-          config: { headers: new AxiosHeaders() },
-          data: { error: 'Share not found' },
-        });
-      }
-      throw new Error(`Unexpected GET ${url}`);
-    });
-
-    render(<App />);
+    render(<App transport={transport} />);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/share not found/i);
@@ -408,24 +263,16 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
   it('shows a distinct error state when the Share has expired (410)', async () => {
     window.history.replaceState({}, '', '/s/tok_expired_123456#somekey');
-
-    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
-      if (url === '/health') {
-        return { data: { status: 'ok', database: 'connected' } };
-      }
-      if (url === '/shares/tok_expired_123456') {
-        throw new AxiosError('Gone', 'ERR_BAD_REQUEST', undefined, undefined, {
-          status: 410,
-          statusText: 'Gone',
-          headers: {},
-          config: { headers: new AxiosHeaders() },
-          data: { error: 'Share has expired' },
-        });
-      }
-      throw new Error(`Unexpected GET ${url}`);
+    const transport = createInMemoryShareTransport();
+    transport.seedShare({
+      shareToken: 'tok_expired_123456',
+      status: 'active',
+      encryptedMetadata: 'iv:meta',
+      ciphertextSizeBytes: 512,
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
     });
 
-    render(<App />);
+    render(<App transport={transport} />);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/share has expired/i);
@@ -435,25 +282,16 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
   it('shows a distinct error state when the URL #fragment Decryption Key is missing', async () => {
     window.history.replaceState({}, '', '/s/tok_nokey_123456');
-
-    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
-      if (url === '/health') {
-        return { data: { status: 'ok', database: 'connected' } };
-      }
-      if (url === '/shares/tok_nokey_123456') {
-        return {
-          data: {
-            encryptedMetadata: 'iv:meta',
-            ciphertextSizeBytes: 512,
-            expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-            getUrl: 'https://storage.local/shares/tok_nokey_123456',
-          },
-        };
-      }
-      throw new Error(`Unexpected GET ${url}`);
+    const transport = createInMemoryShareTransport();
+    transport.seedShare({
+      shareToken: 'tok_nokey_123456',
+      status: 'active',
+      encryptedMetadata: 'iv:meta',
+      ciphertextSizeBytes: 512,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     });
 
-    render(<App />);
+    render(<App transport={transport} />);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/missing decryption key/i);
@@ -472,27 +310,17 @@ describe('Recipient Share Page & Download + Decrypt', () => {
     );
 
     window.history.replaceState({}, '', `/s/tok_wrongkey_123456#${wrongKey}`);
-
-    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
-      if (url === '/health') {
-        return { data: { status: 'ok', database: 'connected' } };
-      }
-      if (url === '/shares/tok_wrongkey_123456') {
-        return {
-          data: {
-            encryptedMetadata,
-            ciphertextSizeBytes: encryptedBlob.byteLength,
-            expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-            getUrl: 'https://storage.local/shares/tok_wrongkey_123456',
-          },
-        };
-      }
-      throw new Error(`Unexpected GET ${url}`);
+    const transport = createInMemoryShareTransport();
+    transport.seedShare({
+      shareToken: 'tok_wrongkey_123456',
+      status: 'active',
+      encryptedMetadata,
+      ciphertextSizeBytes: encryptedBlob.byteLength,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      blob: encryptedBlob.buffer,
     });
 
-    vi.spyOn(axios, 'get').mockResolvedValue({ data: encryptedBlob.buffer });
-
-    render(<App />);
+    render(<App transport={transport} />);
 
     const downloadButton = await screen.findByRole('button', { name: /download & decrypt/i });
     await user.click(downloadButton);
@@ -514,27 +342,27 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
     window.history.replaceState({}, '', `/s/tok_retry_123456#${key}`);
 
-    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
-      if (url === '/health') {
-        return { data: { status: 'ok', database: 'connected' } };
-      }
-      if (url === '/shares/tok_retry_123456') {
-        return {
-          data: {
-            encryptedMetadata,
-            ciphertextSizeBytes: encryptedBlob.byteLength,
-            expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-            getUrl: 'https://storage.local/shares/tok_retry_123456',
-          },
-        };
-      }
-      throw new Error(`Unexpected GET ${url}`);
+    let attempt = 0;
+    const transport = createInMemoryShareTransport({
+      downloadEncryptedBlob: async (_url, _size, onProgress) => {
+        attempt += 1;
+        if (attempt === 1) {
+          throw new ShareError(
+            'download_interrupted',
+            'The Encrypted Blob download was interrupted. Check your connection and try again.',
+          );
+        }
+        onProgress?.(100);
+        return encryptedBlob.buffer;
+      },
     });
-
-    const axiosGetSpy = vi
-      .spyOn(axios, 'get')
-      .mockRejectedValueOnce(new Error('Network Error'))
-      .mockResolvedValueOnce({ data: encryptedBlob.buffer });
+    transport.seedShare({
+      shareToken: 'tok_retry_123456',
+      status: 'active',
+      encryptedMetadata,
+      ciphertextSizeBytes: encryptedBlob.byteLength,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
 
     const originalCreateObjectUrl = URL.createObjectURL;
     const originalRevokeObjectUrl = URL.revokeObjectURL;
@@ -543,7 +371,7 @@ describe('Recipient Share Page & Download + Decrypt', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     try {
-      render(<App />);
+      render(<App transport={transport} />);
 
       const downloadButton = await screen.findByRole('button', { name: /download & decrypt/i });
       await user.click(downloadButton);
@@ -555,7 +383,7 @@ describe('Recipient Share Page & Download + Decrypt', () => {
       await user.click(retryButton);
 
       expect(await screen.findByText('retry.txt')).toBeInTheDocument();
-      expect(axiosGetSpy).toHaveBeenCalledTimes(2);
+      expect(transport.downloadedUrls).toHaveLength(2);
     } finally {
       URL.createObjectURL = originalCreateObjectUrl;
       URL.revokeObjectURL = originalRevokeObjectUrl;

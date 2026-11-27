@@ -1,5 +1,3 @@
-import axios from 'axios';
-import { apiClient } from './api';
 import {
   buildShareLink,
   decryptBlob,
@@ -8,14 +6,15 @@ import {
   encryptMetadata,
   generateDecryptionKey,
 } from './crypto';
+import {
+  axiosShareTransport,
+  type ShareDetails,
+  type ShareTransport,
+} from './share-transport';
+
+export type { ShareDetails, ShareTransport };
 
 export const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024;
-
-interface CreateShareResponse {
-  shareToken: string;
-  putUrl: string;
-  expiresAt: string;
-}
 
 export interface CreatedShare {
   shareToken: string;
@@ -51,6 +50,7 @@ export type CreateShareStage = 'encrypting' | 'uploading' | 'completing';
 export interface CreateShareOptions {
   onStageChange?: (stage: CreateShareStage) => void;
   onProgress?: (percent: number) => void;
+  transport?: ShareTransport;
 }
 
 /**
@@ -65,6 +65,8 @@ export async function createEncryptedShare(
   if (validationError) {
     throw new Error(validationError);
   }
+
+  const transport = options?.transport ?? axiosShareTransport;
 
   options?.onStageChange?.('encrypting');
   const decryptionKey = await generateDecryptionKey();
@@ -81,7 +83,7 @@ export async function createEncryptedShare(
     ),
   ]);
 
-  const { data: created } = await apiClient.post<CreateShareResponse>('/shares', {
+  const created = await transport.createShare({
     ciphertextSizeBytes: encryptedBlob.byteLength,
     encryptedMetadata,
   });
@@ -89,34 +91,18 @@ export async function createEncryptedShare(
   options?.onStageChange?.('uploading');
   options?.onProgress?.(0);
 
-  await axios.put(created.putUrl, encryptedBlob, {
-    headers: { 'Content-Type': 'application/octet-stream' },
-    onUploadProgress: (event) => {
-      const total = event.total && event.total > 0 ? event.total : encryptedBlob.byteLength;
-      if (total > 0) {
-        const percent = Math.min(100, Math.round((event.loaded / total) * 100));
-        options?.onProgress?.(percent);
-      }
-    },
-  });
+  await transport.uploadEncryptedBlob(created.putUrl, encryptedBlob, options?.onProgress);
 
   options?.onProgress?.(100);
   options?.onStageChange?.('completing');
 
-  await apiClient.post(`/shares/${created.shareToken}/complete`);
+  await transport.completeShare(created.shareToken);
 
   return {
     shareToken: created.shareToken,
     shareLink: buildShareLink(created.shareToken, decryptionKey),
     expiresAt: created.expiresAt,
   };
-}
-
-export interface ShareDetails {
-  encryptedMetadata: string;
-  ciphertextSizeBytes: number;
-  expiresAt: string;
-  getUrl: string;
 }
 
 export interface DecryptedShareFile {
@@ -130,6 +116,7 @@ export type DownloadShareStage = 'downloading' | 'decrypting';
 export interface DownloadShareOptions {
   onStageChange?: (stage: DownloadShareStage) => void;
   onProgress?: (percent: number) => void;
+  transport?: ShareTransport;
 }
 
 export interface ParsedShareLocation {
@@ -187,27 +174,11 @@ export function toShareError(err: unknown): ShareError {
 /**
  * Fetches non-sensitive Share details and presigned GET URL without downloading the Encrypted Blob.
  */
-export async function fetchShareDetails(shareToken: string): Promise<ShareDetails> {
-  try {
-    const { data } = await apiClient.get<ShareDetails>(`/shares/${shareToken}`);
-    return data;
-  } catch (err) {
-    if (axios.isAxiosError(err)) {
-      if (err.response?.status === 404) {
-        throw new ShareError(
-          'not_found',
-          'This Share does not exist or has not finished uploading.',
-        );
-      }
-      if (err.response?.status === 410) {
-        throw new ShareError(
-          'expired',
-          'This Share has expired. Shares are automatically removed after 24 hours.',
-        );
-      }
-    }
-    throw new ShareError('unknown', 'Unable to load this Share right now. Please try again.');
-  }
+export async function fetchShareDetails(
+  shareToken: string,
+  transport: ShareTransport = axiosShareTransport,
+): Promise<ShareDetails> {
+  return transport.getShare(shareToken);
 }
 
 /**
@@ -225,28 +196,16 @@ export async function downloadAndDecryptShare(
     );
   }
 
+  const transport = options?.transport ?? axiosShareTransport;
+
   options?.onStageChange?.('downloading');
   options?.onProgress?.(0);
 
-  let encryptedData: ArrayBuffer;
-  try {
-    const response = await axios.get<ArrayBuffer>(details.getUrl, {
-      responseType: 'arraybuffer',
-      onDownloadProgress: (event) => {
-        const total = event.total && event.total > 0 ? event.total : details.ciphertextSizeBytes;
-        if (total > 0) {
-          const percent = Math.min(100, Math.round((event.loaded / total) * 100));
-          options?.onProgress?.(percent);
-        }
-      },
-    });
-    encryptedData = response.data;
-  } catch {
-    throw new ShareError(
-      'download_interrupted',
-      'The Encrypted Blob download was interrupted. Check your connection and try again.',
-    );
-  }
+  const encryptedData = await transport.downloadEncryptedBlob(
+    details.getUrl,
+    details.ciphertextSizeBytes,
+    options?.onProgress,
+  );
 
   options?.onProgress?.(100);
   options?.onStageChange?.('decrypting');
