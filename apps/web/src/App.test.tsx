@@ -241,4 +241,44 @@ describe('Sender Share creation', () => {
     expect(writeText).toHaveBeenCalledWith(shareLinkInput.value);
     expect(await screen.findByRole('button', { name: /copied/i })).toBeInTheDocument();
   });
+
+  it('renders a local scannable QR code encoding the full Share Link with #fragment and makes no external requests', async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { status: 'ok', database: 'connected' },
+    });
+    vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
+      if (url === '/shares') {
+        return {
+          data: {
+            shareToken: 'tok_qr_1234567890',
+            putUrl: 'https://storage.local/shares/tok_qr_1234567890',
+            expiresAt: '2026-11-28T21:00:00.000Z',
+          },
+        };
+      }
+      if (url === '/shares/tok_qr_1234567890/complete') {
+        return { data: { shareToken: 'tok_qr_1234567890', status: 'active' } };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+    vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
+
+    render(<App />);
+
+    const fileInput = await screen.findByLabelText(/choose file/i);
+    await user.upload(fileInput, new File(['qr payload'], 'secret.txt', { type: 'text/plain' }));
+
+    const shareLinkInput = (await screen.findByLabelText(/share link/i)) as HTMLInputElement;
+    const shareLink = shareLinkInput.value;
+    expect(shareLink).toMatch(/\/s\/tok_qr_1234567890#[A-Za-z0-9_-]{43}$/);
+
+    const qrCode = screen.getByRole('img', { name: /share qr code/i });
+    expect(qrCode.tagName.toLowerCase()).toBe('svg');
+    expect(qrCode).toHaveAttribute('data-qr-value', shareLink);
+    expect(qrCode.querySelector('path')?.getAttribute('d')).toBeTruthy();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

@@ -9,6 +9,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { ShareQrCode } from '@/components/ShareQrCode';
 import { Badge } from '@/components/ui/badge';
 import { apiClient } from '@/lib/api';
 import {
@@ -377,6 +378,13 @@ export default function App() {
                         )}
                       </button>
                     </div>
+                  </div>
+
+                  <div className="flex flex-col items-center gap-2 rounded-md border border-border bg-muted/40 p-4">
+                    <ShareQrCode value={shareResult.shareLink} />
+                    <p className="text-xs text-muted-foreground">
+                      Scan with a phone camera to open this Share Link
+                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
