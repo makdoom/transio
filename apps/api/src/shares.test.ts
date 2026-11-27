@@ -50,15 +50,22 @@ describe('Shares API', () => {
     });
     expect(zeroBytes.statusCode).toBe(400);
 
-    const tooLarge = await app.inject({
+    const negativeBytes = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: { ciphertextSizeBytes: -1, encryptedMetadata: 'iv:meta' },
+    });
+    expect(negativeBytes.statusCode).toBe(400);
+
+    const justOverLimit = await app.inject({
       method: 'POST',
       url: '/shares',
       payload: {
-        ciphertextSizeBytes: 100 * 1024 * 1024 + 2048,
+        ciphertextSizeBytes: 100 * 1024 * 1024 + 1025,
         encryptedMetadata: 'iv:meta',
       },
     });
-    expect(tooLarge.statusCode).toBe(400);
+    expect(justOverLimit.statusCode).toBe(400);
 
     const missingMetadata = await app.inject({
       method: 'POST',

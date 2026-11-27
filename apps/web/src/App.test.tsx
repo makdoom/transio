@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axios, { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { decryptMetadata } from './lib/crypto';
 
 describe('App health status', () => {
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
   });
 
@@ -42,6 +43,7 @@ describe('App health status', () => {
 
 describe('Sender Share creation', () => {
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
   });
 
@@ -110,5 +112,133 @@ describe('Sender Share creation', () => {
       }),
     );
     expect(postSpy).toHaveBeenCalledWith('/shares/tok_e2ee_1234567890/complete');
+  });
+
+  it('rejects empty (0-byte) and over-100 MB files with a clear validation error without uploading', async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { status: 'ok', database: 'connected' },
+    });
+    const postSpy = vi.spyOn(apiClient, 'post');
+    const putSpy = vi.spyOn(axios, 'put');
+
+    render(<App />);
+
+    const fileInput = await screen.findByLabelText(/choose file/i);
+    const emptyFile = new File([], 'empty.txt', { type: 'text/plain' });
+    await user.upload(fileInput, emptyFile);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/empty|0 bytes/i);
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(putSpy).not.toHaveBeenCalled();
+
+    const oversizedFile = new File(['x'], 'huge.bin', { type: 'application/octet-stream' });
+    Object.defineProperty(oversizedFile, 'size', { value: 100 * 1024 * 1024 + 1 });
+    await user.upload(fileInput, oversizedFile);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/100 mb/i);
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(putSpy).not.toHaveBeenCalled();
+  });
+
+  it('displays live upload progress while transferring the Encrypted Blob to R2', async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { status: 'ok', database: 'connected' },
+    });
+
+    vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
+      if (url === '/shares') {
+        return {
+          data: {
+            shareToken: 'tok_progress_123456',
+            putUrl: 'https://storage.local/shares/tok_progress_123456',
+            expiresAt: '2026-11-27T23:00:00.000Z',
+          },
+        };
+      }
+      if (url === '/shares/tok_progress_123456/complete') {
+        return { data: { shareToken: 'tok_progress_123456', status: 'active' } };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    let resolvePut!: (value: { status: number }) => void;
+    vi.spyOn(axios, 'put').mockImplementation(async (_url, _data, config) => {
+      config?.onUploadProgress?.({
+        loaded: 45,
+        total: 100,
+        bytes: 45,
+        lengthComputable: true,
+      } as never);
+      return new Promise((resolve) => {
+        resolvePut = resolve;
+      });
+    });
+
+    render(<App />);
+
+    const fileInput = await screen.findByLabelText(/choose file/i);
+    const file = new File(['progress payload'], 'report.pdf', { type: 'application/pdf' });
+    await user.upload(fileInput, file);
+
+    const progressbar = await screen.findByRole('progressbar');
+    expect(progressbar).toHaveAttribute('aria-valuenow', '45');
+    expect(screen.getByText(/45%/)).toBeInTheDocument();
+
+    resolvePut({ status: 200 });
+    expect(await screen.findByLabelText(/share link/i)).toBeInTheDocument();
+  });
+
+  it('displays 24-hour expiry and copies the Share Link with confirmation', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { status: 'ok', database: 'connected' },
+    });
+    vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
+      if (url === '/shares') {
+        return {
+          data: {
+            shareToken: 'tok_copy_1234567890',
+            putUrl: 'https://storage.local/shares/tok_copy_1234567890',
+            expiresAt: '2026-11-28T21:00:00.000Z',
+          },
+        };
+      }
+      if (url === '/shares/tok_copy_1234567890/complete') {
+        return { data: { shareToken: 'tok_copy_1234567890', status: 'active' } };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+    vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
+
+    render(<App />);
+
+    const fileInput = await screen.findByLabelText(/choose file/i);
+    await user.upload(fileInput, new File(['hello'], 'hello.txt', { type: 'text/plain' }));
+
+    const shareLinkInput = (await screen.findByLabelText(/share link/i)) as HTMLInputElement;
+    const expectedTime = new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date('2026-11-28T21:00:00.000Z'));
+    expect(screen.getByText(/expires in 24 hours/i)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(expectedTime.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
+
+    const copyButton = screen.getByRole('button', { name: /copy share link/i });
+    await user.click(copyButton);
+
+    expect(writeText).toHaveBeenCalledWith(shareLinkInput.value);
+    expect(await screen.findByRole('button', { name: /copied/i })).toBeInTheDocument();
   });
 });

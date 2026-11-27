@@ -1,3 +1,11 @@
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+
+const rootEnvPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env');
+dotenv.config({ path: rootEnvPath });
+dotenv.config();
+
 import { buildApp } from './app.js';
 import { createDb, DEFAULT_DATABASE_URL } from './db/index.js';
 import { createInMemoryStorage } from './storage/in-memory-storage.js';

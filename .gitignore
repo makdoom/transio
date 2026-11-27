@@ -1,6 +1,8 @@
 # Local agent & planning files
 .scratch/
 docs/
+.agents
+.impeccable
 AGENTS.md
 GLOSSARY.md
 CODING_STANDARDS.md
