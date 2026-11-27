@@ -26,7 +26,12 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
 }
 
 async function importAesGcmKey(decryptionKey: string, usages: KeyUsage[]): Promise<CryptoKey> {
-  const rawKey = fromBase64Url(decryptionKey);
+  let rawKey: Uint8Array<ArrayBuffer>;
+  try {
+    rawKey = fromBase64Url(decryptionKey);
+  } catch {
+    throw new Error('Invalid Decryption Key');
+  }
   if (rawKey.byteLength !== 32) {
     throw new Error('Invalid Decryption Key length');
   }

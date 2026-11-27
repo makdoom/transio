@@ -72,6 +72,7 @@ export function registerShareRoutes(
     async (request, reply) => {
       const { shareToken } = request.params;
 
+      const now = new Date();
       const updated = await db
         .update(shares)
         .set({ status: 'active' })
@@ -79,7 +80,7 @@ export function registerShareRoutes(
           and(
             eq(shares.shareToken, shareToken),
             eq(shares.status, 'pending'),
-            gt(shares.expiresAt, new Date()),
+            gt(shares.expiresAt, now),
           ),
         )
         .returning({
@@ -88,6 +89,18 @@ export function registerShareRoutes(
         });
 
       if (updated.length === 0) {
+        const existing = await db
+          .select({ expiresAt: shares.expiresAt })
+          .from(shares)
+          .where(eq(shares.shareToken, shareToken))
+          .limit(1);
+
+        if (existing[0] && existing[0].expiresAt <= now) {
+          return reply.status(410).send({
+            error: 'Share has expired',
+          });
+        }
+
         return reply.status(404).send({
           error: 'Share not found',
         });
@@ -104,24 +117,25 @@ export function registerShareRoutes(
 
       const rows = await db
         .select({
+          status: shares.status,
           encryptedMetadata: shares.encryptedMetadata,
           ciphertextSizeBytes: shares.ciphertextSizeBytes,
           expiresAt: shares.expiresAt,
         })
         .from(shares)
-        .where(
-          and(
-            eq(shares.shareToken, shareToken),
-            eq(shares.status, 'active'),
-            gt(shares.expiresAt, new Date()),
-          ),
-        )
+        .where(eq(shares.shareToken, shareToken))
         .limit(1);
 
       const share = rows[0];
-      if (!share) {
+      if (!share || share.status !== 'active') {
         return reply.status(404).send({
           error: 'Share not found',
+        });
+      }
+
+      if (share.expiresAt <= new Date()) {
+        return reply.status(410).send({
+          error: 'Share has expired',
         });
       }
 

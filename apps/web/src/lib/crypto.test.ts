@@ -56,6 +56,29 @@ describe('Web Crypto E2EE module', () => {
     await expect(decryptBlob(tampered, key1)).rejects.toThrow();
   });
 
+  it('rejects missing, malformed, or wrong-length Decryption Keys and truncated Encrypted Blobs', async () => {
+    const validKey = await generateDecryptionKey();
+    const encrypted = await encryptBlob(new TextEncoder().encode('data'), validKey);
+
+    await expect(decryptBlob(encrypted, '')).rejects.toThrow(/invalid decryption key/i);
+    await expect(decryptBlob(encrypted, 'short-key')).rejects.toThrow(/invalid decryption key/i);
+    await expect(decryptBlob(encrypted, 'not!valid@base64')).rejects.toThrow();
+    await expect(decryptBlob(new Uint8Array(0), validKey)).rejects.toThrow(/invalid encrypted blob/i);
+    await expect(decryptBlob(new Uint8Array(12), validKey)).rejects.toThrow(/invalid encrypted blob/i);
+  });
+
+  it('fails to decrypt Encrypted Metadata with wrong key or corrupted payload', async () => {
+    const key1 = await generateDecryptionKey();
+    const key2 = await generateDecryptionKey();
+    const encryptedMeta = await encryptMetadata(
+      { filename: 'doc.pdf', mimeType: 'application/pdf' },
+      key1,
+    );
+
+    await expect(decryptMetadata(encryptedMeta, key2)).rejects.toThrow();
+    await expect(decryptMetadata('corrupted!metadata', key1)).rejects.toThrow();
+  });
+
   it('builds a Share Link with the Decryption Key in the URL fragment', () => {
     const link = buildShareLink('abc123token', 'key-fragment-xyz', 'https://transio.app');
     expect(link).toBe('https://transio.app/s/abc123token#key-fragment-xyz');

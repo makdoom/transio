@@ -140,4 +140,79 @@ describe('Shares API', () => {
     expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
     expect(body.getUrl).toContain(shareToken);
   });
+
+  it('GET /shares/:token returns 404 for unknown or pending Shares', async () => {
+    const unknownResponse = await app.inject({
+      method: 'GET',
+      url: '/shares/nonexistent-token-123456',
+    });
+    expect(unknownResponse.statusCode).toBe(404);
+
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: {
+        ciphertextSizeBytes: 512,
+        encryptedMetadata: 'iv:pending-meta',
+      },
+    });
+    const { shareToken } = createResponse.json() as { shareToken: string };
+
+    const pendingResponse = await app.inject({
+      method: 'GET',
+      url: `/shares/${shareToken}`,
+    });
+    expect(pendingResponse.statusCode).toBe(404);
+  });
+
+  it('GET /shares/:token returns 410 and POST /shares/:token/complete rejects expired Shares', async () => {
+    const { eq } = await import('drizzle-orm');
+    const { shares } = await import('./db/schema.js');
+
+    // Create and complete a Share, then expire it in the DB
+    const activeCreate = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: {
+        ciphertextSizeBytes: 1024,
+        encryptedMetadata: 'iv:expired-active-meta',
+      },
+    });
+    const { shareToken: activeToken } = activeCreate.json() as { shareToken: string };
+    await app.inject({
+      method: 'POST',
+      url: `/shares/${activeToken}/complete`,
+    });
+    await db
+      .update(shares)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(shares.shareToken, activeToken));
+
+    const expiredGetResponse = await app.inject({
+      method: 'GET',
+      url: `/shares/${activeToken}`,
+    });
+    expect(expiredGetResponse.statusCode).toBe(410);
+
+    // Create a pending Share and expire it before completion
+    const pendingCreate = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: {
+        ciphertextSizeBytes: 1024,
+        encryptedMetadata: 'iv:expired-pending-meta',
+      },
+    });
+    const { shareToken: pendingToken } = pendingCreate.json() as { shareToken: string };
+    await db
+      .update(shares)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(shares.shareToken, pendingToken));
+
+    const expiredCompleteResponse = await app.inject({
+      method: 'POST',
+      url: `/shares/${pendingToken}/complete`,
+    });
+    expect(expiredCompleteResponse.statusCode).toBe(410);
+  });
 });

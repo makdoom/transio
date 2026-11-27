@@ -1,12 +1,24 @@
-import { AlertCircle, CheckCircle2, Clock, Download, FileCheck2, RotateCcw, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Download,
+  FileCheck2,
+  KeyRound,
+  RotateCcw,
+  ShieldCheck,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   downloadAndDecryptShare,
   fetchShareDetails,
+  ShareError,
+  toShareError,
   triggerBrowserDownload,
   type DecryptedShareFile,
   type DownloadShareStage,
   type ShareDetails,
+  type ShareErrorCode,
 } from '@/lib/shares';
 
 interface RecipientShareViewProps {
@@ -46,10 +58,58 @@ const STAGE_LABELS: Record<DownloadShareStage, string> = {
   decrypting: 'Decrypting locally with AES-GCM...',
 };
 
+interface ErrorMeta {
+  title: string;
+  retryable: boolean;
+  hideShareDetails: boolean;
+  hideDownloadButton: boolean;
+  isKeyError?: boolean;
+}
+
+const ERROR_META: Record<ShareErrorCode, ErrorMeta> = {
+  not_found: {
+    title: 'Share not found',
+    retryable: false,
+    hideShareDetails: true,
+    hideDownloadButton: true,
+  },
+  expired: {
+    title: 'This Share has expired',
+    retryable: false,
+    hideShareDetails: true,
+    hideDownloadButton: true,
+  },
+  missing_key: {
+    title: 'Missing Decryption Key',
+    retryable: false,
+    hideShareDetails: true,
+    hideDownloadButton: true,
+    isKeyError: true,
+  },
+  download_interrupted: {
+    title: 'Download interrupted',
+    retryable: true,
+    hideShareDetails: false,
+    hideDownloadButton: true,
+  },
+  decryption_failed: {
+    title: 'Decryption failed',
+    retryable: false,
+    hideShareDetails: false,
+    hideDownloadButton: true,
+  },
+  unknown: {
+    title: 'Unable to load Share',
+    retryable: false,
+    hideShareDetails: true,
+    hideDownloadButton: true,
+  },
+};
+
 export function RecipientShareView({ shareToken, decryptionKey }: RecipientShareViewProps) {
   const [loading, setLoading] = useState(true);
   const [shareDetails, setShareDetails] = useState<ShareDetails | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<ShareError | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [stage, setStage] = useState<DownloadShareStage | null>(null);
   const [progress, setProgress] = useState(0);
@@ -60,15 +120,23 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
 
     async function loadShare() {
       setLoading(true);
-      setError(null);
+      setShareError(null);
       try {
         const details = await fetchShareDetails(shareToken);
         if (!cancelled) {
           setShareDetails(details);
+          if (!decryptionKey) {
+            setShareError(
+              new ShareError(
+                'missing_key',
+                'Missing Decryption Key in the URL #fragment. Decryption cannot proceed without the complete Share Link.',
+              ),
+            );
+          }
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to load this Share.');
+          setShareError(toShareError(err));
         }
       } finally {
         if (!cancelled) {
@@ -82,7 +150,7 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
     return () => {
       cancelled = true;
     };
-  }, [shareToken]);
+  }, [shareToken, decryptionKey]);
 
   async function handleDownloadAndDecrypt() {
     if (!shareDetails || downloading) {
@@ -92,7 +160,7 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
     setDownloading(true);
     setStage('downloading');
     setProgress(0);
-    setError(null);
+    setShareError(null);
 
     try {
       const file = await downloadAndDecryptShare(shareDetails, decryptionKey, {
@@ -102,7 +170,7 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
       setDecryptedFile(file);
       triggerBrowserDownload(file);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to download and decrypt file.');
+      setShareError(toShareError(err));
     } finally {
       setDownloading(false);
       setStage(null);
@@ -133,13 +201,12 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
           return (
             <div
               key={step.num}
-              className={`flex items-center gap-1.5 border-r border-border px-3 py-2.5 last:border-r-0 ${
-                isDone
-                  ? 'text-emerald-400'
-                  : isCurrent
-                    ? 'text-primary'
-                    : 'text-muted-foreground'
-              }`}
+              className={`flex items-center gap-1.5 border-r border-border px-3 py-2.5 last:border-r-0 ${isDone
+                ? 'text-emerald-400'
+                : isCurrent
+                  ? 'text-primary'
+                  : 'text-muted-foreground'
+                }`}
             >
               <span className="tabular-nums">{step.num}.</span>
               <span>{step.label}</span>
@@ -168,7 +235,7 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
           </div>
         )}
 
-        {!loading && shareDetails && !decryptedFile && (
+        {!loading && shareDetails && !decryptedFile && !(shareError && ERROR_META[shareError.code].hideShareDetails) && (
           <div className="flex flex-col gap-4">
             <dl className="grid grid-cols-1 gap-3 rounded-md border border-border bg-muted/40 p-4 text-sm sm:grid-cols-2">
               <div className="flex flex-col gap-1">
@@ -221,15 +288,17 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={() => void handleDownloadAndDecrypt()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>{downloading ? 'Downloading & Decrypting...' : 'Download & Decrypt'}</span>
-            </button>
+            {!(shareError && ERROR_META[shareError.code].hideDownloadButton) && (
+              <button
+                type="button"
+                disabled={downloading}
+                onClick={() => void handleDownloadAndDecrypt()}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>{downloading ? 'Downloading & Decrypting...' : 'Download & Decrypt'}</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -271,13 +340,45 @@ export function RecipientShareView({ shareToken, decryptionKey }: RecipientShare
           </div>
         )}
 
-        {error && (
+        {shareError && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-md border border-destructive/50 bg-destructive/10 px-3.5 py-3 text-sm text-red-300"
+            className="flex flex-col gap-3 rounded-md border border-destructive/50 bg-destructive/10 px-4 py-3.5 text-sm text-red-200"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-            <span>{error}</span>
+            <div className="flex items-start gap-2.5">
+              {ERROR_META[shareError.code].isKeyError ? (
+                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+              )}
+              <div className="flex flex-col gap-1">
+                <span className="font-semibold text-red-100">
+                  {ERROR_META[shareError.code].title}
+                </span>
+                <span className="text-xs leading-relaxed text-red-200/90">
+                  {shareError.message}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pl-6">
+              {ERROR_META[shareError.code].retryable && shareDetails && (
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadAndDecrypt()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Retry download</span>
+                </button>
+              )}
+              <a
+                href="/"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-red-100 underline-offset-4 hover:underline"
+              >
+                <span>Send a new file</span>
+              </a>
+            </div>
           </div>
         )}
 

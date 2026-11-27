@@ -378,4 +378,187 @@ describe('Recipient Share Page & Download + Decrypt', () => {
       URL.revokeObjectURL = originalRevokeObjectUrl;
     }
   });
+
+  it('shows a distinct error state when the Share is missing or incomplete (404)', async () => {
+    window.history.replaceState({}, '', '/s/tok_missing_123456#somekey');
+
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
+      if (url === '/health') {
+        return { data: { status: 'ok', database: 'connected' } };
+      }
+      if (url === '/shares/tok_missing_123456') {
+        throw new AxiosError('Not Found', 'ERR_BAD_REQUEST', undefined, undefined, {
+          status: 404,
+          statusText: 'Not Found',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          data: { error: 'Share not found' },
+        });
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    render(<App />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/share not found/i);
+    expect(alert).toHaveTextContent(/does not exist|not finished uploading/i);
+    expect(screen.queryByRole('button', { name: /download & decrypt/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a distinct error state when the Share has expired (410)', async () => {
+    window.history.replaceState({}, '', '/s/tok_expired_123456#somekey');
+
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
+      if (url === '/health') {
+        return { data: { status: 'ok', database: 'connected' } };
+      }
+      if (url === '/shares/tok_expired_123456') {
+        throw new AxiosError('Gone', 'ERR_BAD_REQUEST', undefined, undefined, {
+          status: 410,
+          statusText: 'Gone',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          data: { error: 'Share has expired' },
+        });
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    render(<App />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/share has expired/i);
+    expect(alert).toHaveTextContent(/24 hours/i);
+    expect(screen.queryByRole('button', { name: /download & decrypt/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a distinct error state when the URL #fragment Decryption Key is missing', async () => {
+    window.history.replaceState({}, '', '/s/tok_nokey_123456');
+
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
+      if (url === '/health') {
+        return { data: { status: 'ok', database: 'connected' } };
+      }
+      if (url === '/shares/tok_nokey_123456') {
+        return {
+          data: {
+            encryptedMetadata: 'iv:meta',
+            ciphertextSizeBytes: 512,
+            expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            getUrl: 'https://storage.local/shares/tok_nokey_123456',
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    render(<App />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/missing decryption key/i);
+    expect(alert).toHaveTextContent(/#fragment/i);
+    expect(screen.queryByRole('button', { name: /download & decrypt/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a distinct decryption failure error when the Decryption Key is wrong or ciphertext is corrupted', async () => {
+    const user = userEvent.setup();
+    const correctKey = await generateDecryptionKey();
+    const wrongKey = await generateDecryptionKey();
+    const encryptedBlob = await encryptBlob(new TextEncoder().encode('secret'), correctKey);
+    const encryptedMetadata = await encryptMetadata(
+      { filename: 'secret.txt', mimeType: 'text/plain' },
+      correctKey,
+    );
+
+    window.history.replaceState({}, '', `/s/tok_wrongkey_123456#${wrongKey}`);
+
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
+      if (url === '/health') {
+        return { data: { status: 'ok', database: 'connected' } };
+      }
+      if (url === '/shares/tok_wrongkey_123456') {
+        return {
+          data: {
+            encryptedMetadata,
+            ciphertextSizeBytes: encryptedBlob.byteLength,
+            expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            getUrl: 'https://storage.local/shares/tok_wrongkey_123456',
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: encryptedBlob.buffer });
+
+    render(<App />);
+
+    const downloadButton = await screen.findByRole('button', { name: /download & decrypt/i });
+    await user.click(downloadButton);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/decryption failed/i);
+    expect(alert).toHaveTextContent(/wrong|corrupted/i);
+  });
+
+  it('surfaces a retryable error state when Encrypted Blob download is interrupted', async () => {
+    const user = userEvent.setup();
+    const key = await generateDecryptionKey();
+    const plaintext = new TextEncoder().encode('retryable payload');
+    const encryptedBlob = await encryptBlob(plaintext, key);
+    const encryptedMetadata = await encryptMetadata(
+      { filename: 'retry.txt', mimeType: 'text/plain' },
+      key,
+    );
+
+    window.history.replaceState({}, '', `/s/tok_retry_123456#${key}`);
+
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
+      if (url === '/health') {
+        return { data: { status: 'ok', database: 'connected' } };
+      }
+      if (url === '/shares/tok_retry_123456') {
+        return {
+          data: {
+            encryptedMetadata,
+            ciphertextSizeBytes: encryptedBlob.byteLength,
+            expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            getUrl: 'https://storage.local/shares/tok_retry_123456',
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const axiosGetSpy = vi
+      .spyOn(axios, 'get')
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce({ data: encryptedBlob.buffer });
+
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn().mockReturnValue('blob:https://transio.local/retried');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      render(<App />);
+
+      const downloadButton = await screen.findByRole('button', { name: /download & decrypt/i });
+      await user.click(downloadButton);
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(/download interrupted/i);
+
+      const retryButton = screen.getByRole('button', { name: /retry download/i });
+      await user.click(retryButton);
+
+      expect(await screen.findByText('retry.txt')).toBeInTheDocument();
+      expect(axiosGetSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      URL.createObjectURL = originalCreateObjectUrl;
+      URL.revokeObjectURL = originalRevokeObjectUrl;
+    }
+  });
 });

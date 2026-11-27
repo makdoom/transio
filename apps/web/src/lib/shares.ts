@@ -150,12 +150,64 @@ export function parseShareLocation(pathname: string, hash: string): ParsedShareL
   return { shareToken, decryptionKey };
 }
 
+export type ShareErrorCode =
+  | 'not_found'
+  | 'expired'
+  | 'missing_key'
+  | 'download_interrupted'
+  | 'decryption_failed'
+  | 'unknown';
+
+/**
+ * Typed error representing Share lifecycle, download, or decryption failures.
+ */
+export class ShareError extends Error {
+  readonly code: ShareErrorCode;
+
+  constructor(code: ShareErrorCode, message: string) {
+    super(message);
+    this.name = 'ShareError';
+    this.code = code;
+  }
+}
+
+/**
+ * Normalizes an unknown error into a ShareError.
+ */
+export function toShareError(err: unknown): ShareError {
+  if (err instanceof ShareError) {
+    return err;
+  }
+  if (err instanceof Error) {
+    return new ShareError('unknown', err.message);
+  }
+  return new ShareError('unknown', 'Unable to load this Share.');
+}
+
 /**
  * Fetches non-sensitive Share details and presigned GET URL without downloading the Encrypted Blob.
  */
 export async function fetchShareDetails(shareToken: string): Promise<ShareDetails> {
-  const { data } = await apiClient.get<ShareDetails>(`/shares/${shareToken}`);
-  return data;
+  try {
+    const { data } = await apiClient.get<ShareDetails>(`/shares/${shareToken}`);
+    return data;
+  } catch (err) {
+    if (axios.isAxiosError(err)) {
+      if (err.response?.status === 404) {
+        throw new ShareError(
+          'not_found',
+          'This Share does not exist or has not finished uploading.',
+        );
+      }
+      if (err.response?.status === 410) {
+        throw new ShareError(
+          'expired',
+          'This Share has expired. Shares are automatically removed after 24 hours.',
+        );
+      }
+    }
+    throw new ShareError('unknown', 'Unable to load this Share right now. Please try again.');
+  }
 }
 
 /**
@@ -167,36 +219,55 @@ export async function downloadAndDecryptShare(
   options?: DownloadShareOptions,
 ): Promise<DecryptedShareFile> {
   if (!decryptionKey) {
-    throw new Error('Missing Decryption Key in the URL #fragment.');
+    throw new ShareError(
+      'missing_key',
+      'Missing Decryption Key in the URL #fragment. Ask the sender for the complete Share Link.',
+    );
   }
 
   options?.onStageChange?.('downloading');
   options?.onProgress?.(0);
 
-  const response = await axios.get<ArrayBuffer>(details.getUrl, {
-    responseType: 'arraybuffer',
-    onDownloadProgress: (event) => {
-      const total = event.total && event.total > 0 ? event.total : details.ciphertextSizeBytes;
-      if (total > 0) {
-        const percent = Math.min(100, Math.round((event.loaded / total) * 100));
-        options?.onProgress?.(percent);
-      }
-    },
-  });
+  let encryptedData: ArrayBuffer;
+  try {
+    const response = await axios.get<ArrayBuffer>(details.getUrl, {
+      responseType: 'arraybuffer',
+      onDownloadProgress: (event) => {
+        const total = event.total && event.total > 0 ? event.total : details.ciphertextSizeBytes;
+        if (total > 0) {
+          const percent = Math.min(100, Math.round((event.loaded / total) * 100));
+          options?.onProgress?.(percent);
+        }
+      },
+    });
+    encryptedData = response.data;
+  } catch {
+    throw new ShareError(
+      'download_interrupted',
+      'The Encrypted Blob download was interrupted. Check your connection and try again.',
+    );
+  }
 
   options?.onProgress?.(100);
   options?.onStageChange?.('decrypting');
 
-  const [metadata, data] = await Promise.all([
-    decryptMetadata(details.encryptedMetadata, decryptionKey),
-    decryptBlob(response.data, decryptionKey),
-  ]);
+  try {
+    const [metadata, data] = await Promise.all([
+      decryptMetadata(details.encryptedMetadata, decryptionKey),
+      decryptBlob(encryptedData, decryptionKey),
+    ]);
 
-  return {
-    filename: metadata.filename,
-    mimeType: metadata.mimeType || 'application/octet-stream',
-    data,
-  };
+    return {
+      filename: metadata.filename,
+      mimeType: metadata.mimeType || 'application/octet-stream',
+      data,
+    };
+  } catch {
+    throw new ShareError(
+      'decryption_failed',
+      'Decryption failed. The Decryption Key in the URL #fragment may be wrong or the Encrypted Blob is corrupted.',
+    );
+  }
 }
 
 /**
