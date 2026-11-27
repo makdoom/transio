@@ -14,7 +14,7 @@ interface CreateShareBody {
 }
 
 /**
- * Registers Share lifecycle routes (`POST /shares`, `POST /shares/:token/complete`).
+ * Registers Share lifecycle routes (`POST /shares`, `POST /shares/:token/complete`, `GET /shares/:token`).
  */
 export function registerShareRoutes(
   app: FastifyInstance,
@@ -94,6 +94,45 @@ export function registerShareRoutes(
       }
 
       return reply.status(200).send(updated[0]);
+    },
+  );
+
+  app.get<{ Params: { shareToken: string } }>(
+    '/shares/:shareToken',
+    async (request, reply) => {
+      const { shareToken } = request.params;
+
+      const rows = await db
+        .select({
+          encryptedMetadata: shares.encryptedMetadata,
+          ciphertextSizeBytes: shares.ciphertextSizeBytes,
+          expiresAt: shares.expiresAt,
+        })
+        .from(shares)
+        .where(
+          and(
+            eq(shares.shareToken, shareToken),
+            eq(shares.status, 'active'),
+            gt(shares.expiresAt, new Date()),
+          ),
+        )
+        .limit(1);
+
+      const share = rows[0];
+      if (!share) {
+        return reply.status(404).send({
+          error: 'Share not found',
+        });
+      }
+
+      const getUrl = await storage.createPresignedGetUrl({ shareToken });
+
+      return reply.status(200).send({
+        encryptedMetadata: share.encryptedMetadata,
+        ciphertextSizeBytes: share.ciphertextSizeBytes,
+        expiresAt: share.expiresAt.toISOString(),
+        getUrl,
+      });
     },
   );
 }

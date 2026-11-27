@@ -106,4 +106,38 @@ describe('Shares API', () => {
 
     expect(response.statusCode).toBe(404);
   });
+
+  it('GET /shares/:token returns metadata, size, expiry, and presigned getUrl for an active Share', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/shares',
+      payload: {
+        ciphertextSizeBytes: 4096,
+        encryptedMetadata: 'iv:encrypted-meta-payload',
+      },
+    });
+    const { shareToken } = createResponse.json() as { shareToken: string };
+
+    await app.inject({
+      method: 'POST',
+      url: `/shares/${shareToken}/complete`,
+    });
+
+    const getResponse = await app.inject({
+      method: 'GET',
+      url: `/shares/${shareToken}`,
+    });
+
+    expect(getResponse.statusCode).toBe(200);
+    const body = getResponse.json() as {
+      encryptedMetadata: string;
+      ciphertextSizeBytes: number;
+      expiresAt: string;
+      getUrl: string;
+    };
+    expect(body.encryptedMetadata).toBe('iv:encrypted-meta-payload');
+    expect(body.ciphertextSizeBytes).toBe(4096);
+    expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
+    expect(body.getUrl).toContain(shareToken);
+  });
 });

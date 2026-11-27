@@ -1,6 +1,10 @@
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import type { CreatePresignedPutUrlParams, StoragePort } from './storage-port.js';
+import type {
+  CreatePresignedGetUrlParams,
+  CreatePresignedPutUrlParams,
+  StoragePort,
+} from './storage-port.js';
 
 export interface R2StorageConfig {
   accountId: string;
@@ -36,6 +40,14 @@ export function createR2Storage({
         Key: `shares/${shareToken}`,
         ContentLength: contentLength,
         ContentType: 'application/octet-stream',
+      });
+
+      return getSignedUrl(client, command, { expiresIn: presignExpiresInSeconds });
+    },
+    async createPresignedGetUrl({ shareToken }: CreatePresignedGetUrlParams) {
+      const command = new GetObjectCommand({
+        Bucket: bucketName,
+        Key: `shares/${shareToken}`,
       });
 
       return getSignedUrl(client, command, { expiresIn: presignExpiresInSeconds });

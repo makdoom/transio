@@ -9,11 +9,13 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { RecipientShareView } from '@/components/RecipientShareView';
 import { ShareQrCode } from '@/components/ShareQrCode';
 import { Badge } from '@/components/ui/badge';
 import { apiClient } from '@/lib/api';
 import {
   createEncryptedShare,
+  parseShareLocation,
   validateShareFile,
   type CreatedShare,
   type CreateShareStage,
@@ -185,6 +187,8 @@ export default function App() {
     setCopied(false);
   }
 
+  const recipientLocation = parseShareLocation(window.location.pathname, window.location.hash);
+
   const formattedExpiry = shareResult ? formatExpiryTimestamp(shareResult.expiresAt) : null;
 
   const isHealthy = health?.status === 'ok' && health.database === 'connected';
@@ -239,7 +243,13 @@ export default function App() {
 
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
         <div className="w-full max-w-xl border-l-2 border-primary pl-5 sm:pl-6">
-          <section className="rounded-lg border border-border bg-card shadow-lg">
+          {recipientLocation ? (
+            <RecipientShareView
+              shareToken={recipientLocation.shareToken}
+              decryptionKey={recipientLocation.decryptionKey}
+            />
+          ) : (
+            <section className="rounded-lg border border-border bg-card shadow-lg">
             <div className="grid grid-cols-4 border-b border-border bg-muted/60 text-xs font-medium tracking-wide uppercase">
               {steps.map((step) => {
                 const isDone = activeStep > step.num || (step.num === 4 && Boolean(shareResult));
@@ -414,6 +424,7 @@ export default function App() {
               </div>
             </div>
           </section>
+          )}
         </div>
       </main>
     </div>

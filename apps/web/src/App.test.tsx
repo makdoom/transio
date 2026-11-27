@@ -4,7 +4,12 @@ import axios, { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { apiClient } from './lib/api';
-import { decryptMetadata } from './lib/crypto';
+import {
+  decryptMetadata,
+  encryptBlob,
+  encryptMetadata,
+  generateDecryptionKey,
+} from './lib/crypto';
 
 describe('App health status', () => {
   afterEach(() => {
@@ -280,5 +285,97 @@ describe('Sender Share creation', () => {
     expect(qrCode).toHaveAttribute('data-qr-value', shareLink);
     expect(qrCode.querySelector('path')?.getAttribute('d')).toBeTruthy();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('Recipient Share Page & Download + Decrypt', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('displays encrypted size and remaining time without auto-downloading, then downloads and decrypts on click', async () => {
+    const user = userEvent.setup();
+    const key = await generateDecryptionKey();
+    const plaintext = new TextEncoder().encode('hello decrypted world');
+    const encryptedBlob = await encryptBlob(plaintext, key);
+    const encryptedMetadata = await encryptMetadata(
+      { filename: 'confidential.txt', mimeType: 'text/plain' },
+      key,
+    );
+
+    window.history.replaceState({}, '', `/s/tok_recipient_123456#${key}`);
+
+    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000 + 30 * 60 * 1000).toISOString();
+
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
+      if (url === '/health') {
+        return { data: { status: 'ok', database: 'connected' } };
+      }
+      if (url === '/shares/tok_recipient_123456') {
+        return {
+          data: {
+            encryptedMetadata,
+            ciphertextSizeBytes: encryptedBlob.byteLength,
+            expiresAt,
+            getUrl: 'https://storage.local/shares/tok_recipient_123456',
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const axiosGetSpy = vi.spyOn(axios, 'get').mockImplementation(async (_url, config) => {
+      config?.onDownloadProgress?.({
+        loaded: encryptedBlob.byteLength,
+        total: encryptedBlob.byteLength,
+        bytes: encryptedBlob.byteLength,
+        lengthComputable: true,
+      });
+      return { data: encryptedBlob.buffer };
+    });
+
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn().mockReturnValue('blob:https://transio.local/decrypted-file');
+    const revokeObjectUrlSpy = vi.fn();
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeObjectUrlSpy;
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    try {
+      render(<App />);
+
+      const downloadButton = await screen.findByRole('button', { name: /download & decrypt/i });
+      expect(screen.getByText(new RegExp(`${encryptedBlob.byteLength}\\s*B`, 'i'))).toBeInTheDocument();
+      expect(screen.getByText(/2h (29|30)m remaining/i)).toBeInTheDocument();
+      expect(axiosGetSpy).not.toHaveBeenCalled();
+
+      await user.click(downloadButton);
+
+      await waitFor(() => {
+        expect(axiosGetSpy).toHaveBeenCalledWith(
+          'https://storage.local/shares/tok_recipient_123456',
+          expect.objectContaining({
+            responseType: 'arraybuffer',
+            onDownloadProgress: expect.any(Function),
+          }),
+        );
+      });
+
+      expect(await screen.findByText('confidential.txt')).toBeInTheDocument();
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      const savedBlob = createObjectUrlSpy.mock.calls[0]?.[0] as Blob;
+      expect(savedBlob).toBeInstanceOf(Blob);
+      expect(savedBlob.type).toBe('text/plain');
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:https://transio.local/decrypted-file');
+    } finally {
+      URL.createObjectURL = originalCreateObjectUrl;
+      URL.revokeObjectURL = originalRevokeObjectUrl;
+    }
   });
 });
