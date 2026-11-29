@@ -6,6 +6,7 @@ import {
   encryptBlob,
   encryptMetadata,
   generateDecryptionKey,
+  isValidDecryptionKey,
 } from './crypto';
 
 describe('Web Crypto E2EE module', () => {
@@ -77,6 +78,24 @@ describe('Web Crypto E2EE module', () => {
 
     await expect(decryptMetadata(encryptedMeta, key2)).rejects.toThrow();
     await expect(decryptMetadata('corrupted!metadata', key1)).rejects.toThrow();
+
+    const invalidShape = await encryptBlob(
+      new TextEncoder().encode(JSON.stringify({ filename: 123 })),
+      key1,
+    );
+    const invalidShapeB64 = btoa(String.fromCharCode(...invalidShape))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    await expect(decryptMetadata(invalidShapeB64, key1)).rejects.toThrow(/invalid encrypted metadata/i);
+  });
+
+  it('validates base64url 256-bit Decryption Key format synchronously', async () => {
+    const validKey = await generateDecryptionKey();
+    expect(isValidDecryptionKey(validKey)).toBe(true);
+    expect(isValidDecryptionKey('')).toBe(false);
+    expect(isValidDecryptionKey('short-key')).toBe(false);
+    expect(isValidDecryptionKey('not!valid@base64')).toBe(false);
   });
 
   it('builds a Share Link with the Decryption Key in the URL fragment', () => {

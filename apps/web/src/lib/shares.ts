@@ -177,8 +177,9 @@ export function toShareError(err: unknown): ShareError {
 export async function fetchShareDetails(
   shareToken: string,
   transport: ShareTransport = axiosShareTransport,
+  signal?: AbortSignal,
 ): Promise<ShareDetails> {
-  return transport.getShare(shareToken);
+  return transport.getShare(shareToken, { signal });
 }
 
 /**
@@ -204,7 +205,7 @@ export async function downloadAndDecryptShare(
   const encryptedData = await transport.downloadEncryptedBlob(
     details.getUrl,
     details.ciphertextSizeBytes,
-    options?.onProgress,
+    { onProgress: options?.onProgress },
   );
 
   options?.onProgress?.(100);

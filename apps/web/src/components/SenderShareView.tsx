@@ -6,14 +6,18 @@ import {
   RotateCcw,
   Upload,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { ShareFlowCard, type FlowStep } from '@/components/ShareFlowCard';
-import { ShareQrCode } from '@/components/ShareQrCode';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
+import { formatExpiryTimestamp } from '@/lib/format';
 import type { ShareTransport } from '@/lib/share-transport';
+
+const ShareQrCode = lazy(() =>
+  import('@/components/ShareQrCode').then((mod) => ({ default: mod.ShareQrCode })),
+);
 import {
   createEncryptedShare,
   validateShareFile,
@@ -41,19 +45,6 @@ type SenderState =
   | { status: 'processing'; stage: CreateShareStage; progress: number }
   | { status: 'error'; message: string }
   | { status: 'ready'; result: CreatedShare };
-
-function formatExpiryTimestamp(isoString: string): string | null {
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
-}
 
 interface ShareResultPanelProps {
   shareResult: CreatedShare;
@@ -128,7 +119,9 @@ function ShareResultPanel({ shareResult, onReset, onCopyError }: ShareResultPane
       </div>
 
       <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-background p-4">
-        <ShareQrCode value={shareResult.shareLink} />
+        <Suspense fallback={<div className="h-[168px] w-[168px] animate-pulse rounded bg-secondary" />}>
+          <ShareQrCode value={shareResult.shareLink} />
+        </Suspense>
         <p className="text-xs text-muted-foreground">
           Scan with a phone camera to open this Share Link
         </p>

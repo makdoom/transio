@@ -24,11 +24,22 @@ export interface ShareDetails {
   getUrl: string;
 }
 
+const API_TIMEOUT_MS = 15_000;
+const BLOB_TRANSFER_TIMEOUT_MS = 120_000;
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+}
+
+export interface TransferOptions extends RequestOptions {
+  onProgress?: (percent: number) => void;
+}
+
 /**
  * Seam for browser-to-API and browser-to-object-storage Share operations.
  */
 export interface ShareTransport {
-  checkHealth(): Promise<HealthStatus>;
+  checkHealth(options?: RequestOptions): Promise<HealthStatus>;
   createShare(input: CreateShareInput): Promise<CreateShareResult>;
   uploadEncryptedBlob(
     putUrl: string,
@@ -36,11 +47,11 @@ export interface ShareTransport {
     onProgress?: (percent: number) => void,
   ): Promise<void>;
   completeShare(shareToken: string): Promise<void>;
-  getShare(shareToken: string): Promise<ShareDetails>;
+  getShare(shareToken: string, options?: RequestOptions): Promise<ShareDetails>;
   downloadEncryptedBlob(
     getUrl: string,
     expectedSizeBytes: number,
-    onProgress?: (percent: number) => void,
+    options?: TransferOptions,
   ): Promise<ArrayBuffer>;
 }
 
@@ -50,12 +61,14 @@ export interface ShareTransport {
 export function createAxiosShareTransport(
   baseURL: string = import.meta.env.VITE_API_URL ?? '/api',
 ): ShareTransport {
-  const client = axios.create({ baseURL });
+  const client = axios.create({ baseURL, timeout: API_TIMEOUT_MS });
 
   return {
-    async checkHealth(): Promise<HealthStatus> {
+    async checkHealth(options?: RequestOptions): Promise<HealthStatus> {
       try {
-        const { data } = await client.get<HealthStatus>('/health');
+        const { data } = await client.get<HealthStatus>('/health', {
+          signal: options?.signal,
+        });
         return data;
       } catch (error) {
         if (axios.isAxiosError<HealthStatus>(error) && error.response?.data) {
@@ -77,6 +90,7 @@ export function createAxiosShareTransport(
     ): Promise<void> {
       await axios.put(putUrl, encryptedBlob, {
         headers: { 'Content-Type': 'application/octet-stream' },
+        timeout: BLOB_TRANSFER_TIMEOUT_MS,
         onUploadProgress: (event) => {
           const total = event.total && event.total > 0 ? event.total : encryptedBlob.byteLength;
           if (total > 0) {
@@ -91,11 +105,16 @@ export function createAxiosShareTransport(
       await client.post(`/shares/${shareToken}/complete`);
     },
 
-    async getShare(shareToken: string): Promise<ShareDetails> {
+    async getShare(shareToken: string, options?: RequestOptions): Promise<ShareDetails> {
       try {
-        const { data } = await client.get<ShareDetails>(`/shares/${shareToken}`);
+        const { data } = await client.get<ShareDetails>(`/shares/${shareToken}`, {
+          signal: options?.signal,
+        });
         return data;
       } catch (error) {
+        if (axios.isCancel(error)) {
+          throw error;
+        }
         if (axios.isAxiosError(error)) {
           if (error.response?.status === 404) {
             throw new ShareError(
@@ -117,21 +136,26 @@ export function createAxiosShareTransport(
     async downloadEncryptedBlob(
       getUrl: string,
       expectedSizeBytes: number,
-      onProgress?: (percent: number) => void,
+      options?: TransferOptions,
     ): Promise<ArrayBuffer> {
       try {
         const response = await axios.get<ArrayBuffer>(getUrl, {
           responseType: 'arraybuffer',
+          timeout: BLOB_TRANSFER_TIMEOUT_MS,
+          signal: options?.signal,
           onDownloadProgress: (event) => {
             const total = event.total && event.total > 0 ? event.total : expectedSizeBytes;
             if (total > 0) {
               const percent = Math.min(100, Math.round((event.loaded / total) * 100));
-              onProgress?.(percent);
+              options?.onProgress?.(percent);
             }
           },
         });
         return response.data;
-      } catch {
+      } catch (error) {
+        if (axios.isCancel(error)) {
+          throw error;
+        }
         throw new ShareError(
           'download_interrupted',
           'The Encrypted Blob download was interrupted. Check your connection and try again.',

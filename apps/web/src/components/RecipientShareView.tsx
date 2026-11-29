@@ -13,6 +13,8 @@ import { ShareFlowCard, type FlowStep } from '@/components/ShareFlowCard';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
+import { isValidDecryptionKey } from '@/lib/crypto';
+import { formatBytes, formatRemainingTime } from '@/lib/format';
 import {
   axiosShareTransport,
   type ShareDetails,
@@ -33,33 +35,6 @@ interface RecipientShareViewProps {
   shareToken: string;
   decryptionKey: string;
   transport?: ShareTransport;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  const kb = bytes / 1024;
-  if (kb < 1024) {
-    return `${kb.toFixed(1)} KB`;
-  }
-  const mb = kb / 1024;
-  return `${mb.toFixed(2)} MB`;
-}
-
-function formatRemainingTime(isoString: string): string {
-  const expiresAtMs = new Date(isoString).getTime();
-  if (Number.isNaN(expiresAtMs)) {
-    return 'Unknown';
-  }
-  const diffMs = Math.max(0, expiresAtMs - Date.now());
-  const totalMinutes = Math.floor(diffMs / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0) {
-    return `${hours}h ${minutes}m remaining`;
-  }
-  return `${minutes}m remaining`;
 }
 
 const STAGE_LABELS: Record<DownloadShareStage, string> = {
@@ -124,45 +99,58 @@ const RECIPIENT_STEPS: FlowStep[] = [
 
 const RECIPIENT_FOOTER_ITEMS = ['AES-256-GCM', 'ZERO-KNOWLEDGE', '24H EXPIRY'];
 
+type RecipientState =
+  | { status: 'loading' }
+  | { status: 'ready'; details: ShareDetails }
+  | {
+      status: 'downloading';
+      details: ShareDetails;
+      stage: DownloadShareStage;
+      progress: number;
+    }
+  | { status: 'decrypted'; file: DecryptedShareFile }
+  | { status: 'error'; error: ShareError; details: ShareDetails | null };
+
+function getInitialKeyError(decryptionKey: string): ShareError | null {
+  if (!decryptionKey) {
+    return new ShareError(
+      'missing_key',
+      'Missing Decryption Key in the URL #fragment. Decryption cannot proceed without the complete Share Link.',
+    );
+  }
+  if (!isValidDecryptionKey(decryptionKey)) {
+    return new ShareError(
+      'decryption_failed',
+      'Decryption failed. The Decryption Key in the URL #fragment is malformed or corrupted.',
+    );
+  }
+  return null;
+}
+
 export function RecipientShareView({
   shareToken,
   decryptionKey,
   transport = axiosShareTransport,
 }: RecipientShareViewProps) {
-  const [loading, setLoading] = useState(true);
-  const [shareDetails, setShareDetails] = useState<ShareDetails | null>(null);
-  const [shareError, setShareError] = useState<ShareError | null>(null);
-  const [downloading, setDownloading] = useState(false);
-  const [stage, setStage] = useState<DownloadShareStage | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [decryptedFile, setDecryptedFile] = useState<DecryptedShareFile | null>(null);
+  const keyError = getInitialKeyError(decryptionKey);
+  const [state, setState] = useState<RecipientState>({ status: 'loading' });
 
   useEffect(() => {
-    let cancelled = false;
+    if (keyError) {
+      return;
+    }
+
+    const controller = new AbortController();
 
     async function loadShare() {
-      setLoading(true);
-      setShareError(null);
       try {
-        const details = await fetchShareDetails(shareToken, transport);
-        if (!cancelled) {
-          setShareDetails(details);
-          if (!decryptionKey) {
-            setShareError(
-              new ShareError(
-                'missing_key',
-                'Missing Decryption Key in the URL #fragment. Decryption cannot proceed without the complete Share Link.',
-              ),
-            );
-          }
+        const details = await fetchShareDetails(shareToken, transport, controller.signal);
+        if (!controller.signal.aborted) {
+          setState({ status: 'ready', details });
         }
       } catch (err) {
-        if (!cancelled) {
-          setShareError(toShareError(err));
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
+        if (!controller.signal.aborted) {
+          setState({ status: 'error', error: toShareError(err), details: null });
         }
       }
     }
@@ -170,43 +158,65 @@ export function RecipientShareView({
     void loadShare();
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [shareToken, decryptionKey, transport]);
+  }, [shareToken, keyError, transport]);
+
+  const effectiveState: RecipientState = keyError
+    ? { status: 'error', error: keyError, details: null }
+    : state;
+
+  const shareDetails =
+    effectiveState.status === 'ready' || effectiveState.status === 'downloading'
+      ? effectiveState.details
+      : effectiveState.status === 'error'
+        ? effectiveState.details
+        : null;
 
   async function handleDownloadAndDecrypt() {
-    if (!shareDetails || downloading) {
+    if (!shareDetails || effectiveState.status === 'downloading') {
       return;
     }
 
-    setDownloading(true);
-    setStage('downloading');
-    setProgress(0);
-    setShareError(null);
+    setState({
+      status: 'downloading',
+      details: shareDetails,
+      stage: 'downloading',
+      progress: 0,
+    });
 
     try {
       const file = await downloadAndDecryptShare(shareDetails, decryptionKey, {
-        onStageChange: setStage,
-        onProgress: setProgress,
         transport,
+        onStageChange: (stage) => {
+          setState((prev) =>
+            prev.status === 'downloading' ? { ...prev, stage } : prev,
+          );
+        },
+        onProgress: (progress) => {
+          setState((prev) =>
+            prev.status === 'downloading' ? { ...prev, progress } : prev,
+          );
+        },
       });
-      setDecryptedFile(file);
+      setState({ status: 'decrypted', file });
       triggerBrowserDownload(file);
     } catch (err) {
-      setShareError(toShareError(err));
-    } finally {
-      setDownloading(false);
-      setStage(null);
+      setState({ status: 'error', error: toShareError(err), details: shareDetails });
     }
   }
 
+  const decryptedFile = effectiveState.status === 'decrypted' ? effectiveState.file : null;
+  const shareError = effectiveState.status === 'error' ? effectiveState.error : null;
+  const isDownloading = effectiveState.status === 'downloading';
+
   const activeStep = decryptedFile
     ? 4
-    : stage === 'decrypting'
-      ? 3
-      : stage === 'downloading'
-        ? 2
-        : 1;
+    : effectiveState.status === 'downloading'
+      ? effectiveState.stage === 'decrypting'
+        ? 3
+        : 2
+      : 1;
 
   return (
     <ShareFlowCard
@@ -227,7 +237,7 @@ export function RecipientShareView({
         </p>
       </div>
 
-      {loading && (
+      {effectiveState.status === 'loading' && (
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-background p-4">
           <div className="h-4 w-44 animate-pulse rounded bg-secondary" />
           <div className="h-4 w-56 animate-pulse rounded bg-secondary" />
@@ -235,64 +245,69 @@ export function RecipientShareView({
         </div>
       )}
 
-      {!loading && shareDetails && !decryptedFile && !(shareError && ERROR_META[shareError.code].hideShareDetails) && (
-        <div className="flex flex-col gap-4">
-          <dl className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-background p-4 text-sm sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <dt className="font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
-                Encrypted Size
-              </dt>
-              <dd className="font-mono text-sm font-medium text-foreground tabular-nums">
-                {formatBytes(shareDetails.ciphertextSizeBytes)}
-              </dd>
-            </div>
-            <div className="flex flex-col gap-1">
-              <dt className="font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
-                Expiry
-              </dt>
-              <dd className="flex items-center gap-1.5 font-mono text-sm font-medium text-foreground tabular-nums">
-                <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>{formatRemainingTime(shareDetails.expiresAt)}</span>
-              </dd>
-            </div>
-          </dl>
-
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-            <span>
-              Zero-knowledge transfer: the Decryption Key in your URL #fragment never leaves this device.
-            </span>
-          </div>
-
-          {downloading && (
-            <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-background p-4">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-foreground">
-                  {stage ? STAGE_LABELS[stage] : 'Processing...'}
-                </span>
-                <span className="font-mono text-primary tabular-nums">{progress}%</span>
+      {shareDetails &&
+        !decryptedFile &&
+        !(shareError && ERROR_META[shareError.code].hideShareDetails) && (
+          <div className="flex flex-col gap-4">
+            <dl className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-background p-4 text-sm sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <dt className="font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+                  Encrypted Size
+                </dt>
+                <dd className="font-mono text-sm font-medium text-foreground tabular-nums">
+                  {formatBytes(shareDetails.ciphertextSizeBytes)}
+                </dd>
               </div>
-              <Progress
-                aria-label="Download progress"
-                value={progress}
-                className="h-1.5 bg-secondary"
-              />
-            </div>
-          )}
+              <div className="flex flex-col gap-1">
+                <dt className="font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+                  Expiry
+                </dt>
+                <dd className="flex items-center gap-1.5 font-mono text-sm font-medium text-foreground tabular-nums">
+                  <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>{formatRemainingTime(shareDetails.expiresAt)}</span>
+                </dd>
+              </div>
+            </dl>
 
-          {!(shareError && ERROR_META[shareError.code].hideDownloadButton) && (
-            <Button
-              type="button"
-              disabled={downloading}
-              onClick={() => void handleDownloadAndDecrypt()}
-              className="w-full cursor-pointer text-xs font-semibold"
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>{downloading ? 'Downloading & Decrypting...' : 'Download & Decrypt'}</span>
-            </Button>
-          )}
-        </div>
-      )}
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+              <span>
+                Zero-knowledge transfer: the Decryption Key in your URL #fragment never leaves this
+                device.
+              </span>
+            </div>
+
+            {effectiveState.status === 'downloading' && (
+              <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-background p-4">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-foreground">
+                    {STAGE_LABELS[effectiveState.stage]}
+                  </span>
+                  <span className="font-mono text-primary tabular-nums">
+                    {effectiveState.progress}%
+                  </span>
+                </div>
+                <Progress
+                  aria-label="Download progress"
+                  value={effectiveState.progress}
+                  className="h-1.5 bg-secondary"
+                />
+              </div>
+            )}
+
+            {!(shareError && ERROR_META[shareError.code].hideDownloadButton) && (
+              <Button
+                type="button"
+                disabled={isDownloading}
+                onClick={() => void handleDownloadAndDecrypt()}
+                className="w-full cursor-pointer text-xs font-semibold"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>{isDownloading ? 'Downloading & Decrypting...' : 'Download & Decrypt'}</span>
+              </Button>
+            )}
+          </div>
+        )}
 
       {decryptedFile && (
         <div className="flex flex-col gap-4">
@@ -342,9 +357,7 @@ export function RecipientShareView({
           ) : (
             <AlertCircle className="h-4 w-4 text-destructive" aria-hidden="true" />
           )}
-          <AlertTitle className="text-red-100">
-            {ERROR_META[shareError.code].title}
-          </AlertTitle>
+          <AlertTitle className="text-red-100">{ERROR_META[shareError.code].title}</AlertTitle>
           <AlertDescription className="gap-3 text-xs leading-relaxed text-red-200/90">
             <span>{shareError.message}</span>
             <div className="flex flex-wrap items-center gap-3 pt-1">

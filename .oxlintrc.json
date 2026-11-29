@@ -13,7 +13,7 @@
           "error",
           {
             "name": "fetch",
-            "message": "Use apiClient from '@/lib/api' (axios) instead of fetch."
+            "message": "Use ShareTransport from '@/lib/share-transport' (axios) instead of fetch."
           }
         ]
       }

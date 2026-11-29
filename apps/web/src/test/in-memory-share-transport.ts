@@ -2,8 +2,10 @@ import type {
   CreateShareInput,
   CreateShareResult,
   HealthStatus,
+  RequestOptions,
   ShareDetails,
   ShareTransport,
+  TransferOptions,
 } from '@/lib/share-transport';
 import { ShareError } from '@/lib/shares';
 
@@ -48,9 +50,9 @@ export function createInMemoryShareTransport(
       shares.set(record.shareToken, record);
     },
 
-    async checkHealth(): Promise<HealthStatus> {
+    async checkHealth(options?: RequestOptions): Promise<HealthStatus> {
       if (overrides.checkHealth) {
-        return overrides.checkHealth();
+        return overrides.checkHealth(options);
       }
       return { status: 'ok', database: 'connected' };
     },
@@ -106,9 +108,9 @@ export function createInMemoryShareTransport(
       existing.status = 'active';
     },
 
-    async getShare(shareToken: string): Promise<ShareDetails> {
+    async getShare(shareToken: string, options?: RequestOptions): Promise<ShareDetails> {
       if (overrides.getShare) {
-        return overrides.getShare(shareToken);
+        return overrides.getShare(shareToken, options);
       }
       const existing = shares.get(shareToken);
       if (!existing || existing.status !== 'active') {
@@ -134,11 +136,11 @@ export function createInMemoryShareTransport(
     async downloadEncryptedBlob(
       getUrl: string,
       expectedSizeBytes: number,
-      onProgress?: (percent: number) => void,
+      options?: TransferOptions,
     ): Promise<ArrayBuffer> {
       downloadedUrls.push(getUrl);
       if (overrides.downloadEncryptedBlob) {
-        return overrides.downloadEncryptedBlob(getUrl, expectedSizeBytes, onProgress);
+        return overrides.downloadEncryptedBlob(getUrl, expectedSizeBytes, options);
       }
       const shareToken = getUrl.split('/').pop() ?? '';
       const existing = shares.get(shareToken);
@@ -148,7 +150,7 @@ export function createInMemoryShareTransport(
           'The Encrypted Blob download was interrupted. Check your connection and try again.',
         );
       }
-      onProgress?.(100);
+      options?.onProgress?.(100);
       return existing.blob;
     },
   };

@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { AppHeader } from '@/components/AppHeader';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { axiosShareTransport, type ShareTransport } from '@/lib/share-transport';
 import { parseShareLocation } from '@/lib/shares';
 
@@ -24,21 +25,23 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
 
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
         <div className="w-full max-w-2xl">
-          <Suspense
-            fallback={
-              <div className="h-72 animate-pulse rounded-xl border border-border bg-card" />
-            }
-          >
-            {recipientLocation ? (
-              <RecipientShareView
-                shareToken={recipientLocation.shareToken}
-                decryptionKey={recipientLocation.decryptionKey}
-                transport={transport}
-              />
-            ) : (
-              <SenderShareView transport={transport} />
-            )}
-          </Suspense>
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div className="h-72 animate-pulse rounded-xl border border-border bg-card" />
+              }
+            >
+              {recipientLocation ? (
+                <RecipientShareView
+                  shareToken={recipientLocation.shareToken}
+                  decryptionKey={recipientLocation.decryptionKey}
+                  transport={transport}
+                />
+              ) : (
+                <SenderShareView transport={transport} />
+              )}
+            </Suspense>
+          </ErrorBoundary>
         </div>
       </main>
     </div>

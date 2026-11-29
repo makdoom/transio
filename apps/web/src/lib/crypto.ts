@@ -25,6 +25,20 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+/**
+ * Checks whether a Decryption Key string is valid base64url encoding 32 bytes (256 bits).
+ */
+export function isValidDecryptionKey(decryptionKey: string): boolean {
+  if (!decryptionKey || !/^[A-Za-z0-9_-]+$/.test(decryptionKey)) {
+    return false;
+  }
+  try {
+    return fromBase64Url(decryptionKey).byteLength === 32;
+  } catch {
+    return false;
+  }
+}
+
 async function importAesGcmKey(decryptionKey: string, usages: KeyUsage[]): Promise<CryptoKey> {
   let rawKey: Uint8Array<ArrayBuffer>;
   try {
@@ -118,7 +132,20 @@ export async function decryptMetadata(
 ): Promise<ShareMetadata> {
   const encryptedBytes = fromBase64Url(encryptedMetadata);
   const plaintext = await decryptBlob(encryptedBytes, decryptionKey);
-  return JSON.parse(new TextDecoder().decode(plaintext)) as ShareMetadata;
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(plaintext));
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    typeof (parsed as Record<string, unknown>).filename !== 'string' ||
+    typeof (parsed as Record<string, unknown>).mimeType !== 'string'
+  ) {
+    throw new Error('Invalid Encrypted Metadata');
+  }
+  const record = parsed as Record<string, string>;
+  return {
+    filename: record.filename ?? '',
+    mimeType: record.mimeType ?? 'application/octet-stream',
+  };
 }
 
 /**

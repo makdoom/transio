@@ -15,20 +15,20 @@ export function AppHeader({ transport }: AppHeaderProps) {
   const [loadingHealth, setLoadingHealth] = useState(true);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     async function fetchHealth() {
       try {
-        const data = await transport.checkHealth();
-        if (!cancelled) {
+        const data = await transport.checkHealth({ signal: controller.signal });
+        if (!controller.signal.aborted) {
           setHealth(data);
         }
       } catch {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setHealth({ status: 'error', database: 'disconnected' });
         }
       } finally {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoadingHealth(false);
         }
       }
@@ -37,7 +37,7 @@ export function AppHeader({ transport }: AppHeaderProps) {
     void fetchHealth();
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [transport]);
 

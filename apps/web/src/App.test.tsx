@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   decryptMetadata,
   encryptBlob,
@@ -250,7 +251,8 @@ describe('Recipient Share Page & Download + Decrypt', () => {
   });
 
   it('shows a distinct error state when the Share is missing or incomplete (404)', async () => {
-    window.history.replaceState({}, '', '/s/tok_missing_123456#somekey');
+    const validKey = await generateDecryptionKey();
+    window.history.replaceState({}, '', `/s/tok_missing_123456#${validKey}`);
     const transport = createInMemoryShareTransport();
 
     render(<App transport={transport} />);
@@ -262,7 +264,8 @@ describe('Recipient Share Page & Download + Decrypt', () => {
   });
 
   it('shows a distinct error state when the Share has expired (410)', async () => {
-    window.history.replaceState({}, '', '/s/tok_expired_123456#somekey');
+    const validKey = await generateDecryptionKey();
+    window.history.replaceState({}, '', `/s/tok_expired_123456#${validKey}`);
     const transport = createInMemoryShareTransport();
     transport.seedShare({
       shareToken: 'tok_expired_123456',
@@ -280,15 +283,11 @@ describe('Recipient Share Page & Download + Decrypt', () => {
     expect(screen.queryByRole('button', { name: /download & decrypt/i })).not.toBeInTheDocument();
   });
 
-  it('shows a distinct error state when the URL #fragment Decryption Key is missing', async () => {
+  it('shows a distinct error state when the URL #fragment Decryption Key is missing without fetching Share details', async () => {
     window.history.replaceState({}, '', '/s/tok_nokey_123456');
-    const transport = createInMemoryShareTransport();
-    transport.seedShare({
-      shareToken: 'tok_nokey_123456',
-      status: 'active',
-      encryptedMetadata: 'iv:meta',
-      ciphertextSizeBytes: 512,
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    const getShareSpy = vi.fn();
+    const transport = createInMemoryShareTransport({
+      getShare: getShareSpy,
     });
 
     render(<App transport={transport} />);
@@ -296,7 +295,51 @@ describe('Recipient Share Page & Download + Decrypt', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/missing decryption key/i);
     expect(alert).toHaveTextContent(/#fragment/i);
+    expect(getShareSpy).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /download & decrypt/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a decryption failure state immediately when the URL #fragment Decryption Key is malformed without fetching Share details', async () => {
+    window.history.replaceState({}, '', '/s/tok_badkey_123456#corrupted-short-key');
+    const getShareSpy = vi.fn();
+    const transport = createInMemoryShareTransport({
+      getShare: getShareSpy,
+    });
+
+    render(<App transport={transport} />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/decryption failed/i);
+    expect(getShareSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /download & decrypt/i })).not.toBeInTheDocument();
+  });
+
+  it('aborts in-flight checkHealth and getShare requests on unmount', async () => {
+    const validKey = await generateDecryptionKey();
+    window.history.replaceState({}, '', `/s/tok_abort_123456#${validKey}`);
+
+    let healthSignal: AbortSignal | undefined;
+    let shareSignal: AbortSignal | undefined;
+    const transport = createInMemoryShareTransport({
+      checkHealth: (options) => {
+        healthSignal = options?.signal;
+        return new Promise(() => {});
+      },
+      getShare: (_token, options) => {
+        shareSignal = options?.signal;
+        return new Promise(() => {});
+      },
+    });
+
+    const { unmount } = render(<App transport={transport} />);
+
+    expect(healthSignal?.aborted).toBe(false);
+    expect(shareSignal?.aborted).toBe(false);
+
+    unmount();
+
+    expect(healthSignal?.aborted).toBe(true);
+    expect(shareSignal?.aborted).toBe(true);
   });
 
   it('shows a distinct decryption failure error when the Decryption Key is wrong or ciphertext is corrupted', async () => {
@@ -344,7 +387,7 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
     let attempt = 0;
     const transport = createInMemoryShareTransport({
-      downloadEncryptedBlob: async (_url, _size, onProgress) => {
+      downloadEncryptedBlob: async (_url, _size, options) => {
         attempt += 1;
         if (attempt === 1) {
           throw new ShareError(
@@ -352,7 +395,7 @@ describe('Recipient Share Page & Download + Decrypt', () => {
             'The Encrypted Blob download was interrupted. Check your connection and try again.',
           );
         }
-        onProgress?.(100);
+        options?.onProgress?.(100);
         return encryptedBlob.buffer;
       },
     });
@@ -388,5 +431,29 @@ describe('Recipient Share Page & Download + Decrypt', () => {
       URL.createObjectURL = originalCreateObjectUrl;
       URL.revokeObjectURL = originalRevokeObjectUrl;
     }
+  });
+});
+
+describe('ErrorBoundary', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('catches unexpected render errors and displays a recovery fallback', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    function BrokenChild(): never {
+      throw new Error('Unexpected render failure');
+    }
+
+    render(
+      <ErrorBoundary>
+        <BrokenChild />
+      </ErrorBoundary>,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/something went wrong/i);
+    expect(screen.getByRole('button', { name: /reload/i })).toBeInTheDocument();
   });
 });
