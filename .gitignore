@@ -1,11 +1,13 @@
 # Local agent & planning files
 .scratch/
+.codex/
 docs/
 .agents
 .impeccable
 AGENTS.md
 GLOSSARY.md
 CODING_STANDARDS.md
+skills-lock.json
 
 # Dependencies & build outputs
 node_modules/
