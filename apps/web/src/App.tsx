@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { RecipientShareView } from '@/components/RecipientShareView';
+import { ShareFlowCard, type FlowStep } from '@/components/ShareFlowCard';
 import { ShareQrCode } from '@/components/ShareQrCode';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -199,11 +200,11 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
         ? 2
         : 1;
 
-  const steps = [
-    { num: 1, label: 'Select' },
-    { num: 2, label: 'Encrypt' },
-    { num: 3, label: 'Upload' },
-    { num: 4, label: 'Sealed' },
+  const steps: FlowStep[] = [
+    { num: 1, label: 'Select file', description: 'Up to 100 MB' },
+    { num: 2, label: 'Encrypt locally', description: 'AES-256-GCM' },
+    { num: 3, label: 'Upload blob', description: 'Direct to storage' },
+    { num: 4, label: 'Share link', description: '24h auto-expiry' },
   ];
 
   return (
@@ -225,13 +226,13 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
             <>
               <Badge
                 variant={isHealthy ? 'secondary' : 'destructive'}
-                className="font-normal tabular-nums"
+                className="font-mono text-[11px] font-normal tabular-nums"
               >
                 API: {health?.status ?? 'error'}
               </Badge>
               <Badge
                 variant={isHealthy ? 'secondary' : 'destructive'}
-                className="font-normal tabular-nums"
+                className="font-mono text-[11px] font-normal tabular-nums"
               >
                 Database: {health?.database ?? 'disconnected'}
               </Badge>
@@ -241,7 +242,7 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
       </header>
 
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
-        <div className="w-full max-w-xl border-l-2 border-primary pl-5 sm:pl-6">
+        <div className="w-full max-w-2xl">
           {recipientLocation ? (
             <RecipientShareView
               shareToken={recipientLocation.shareToken}
@@ -249,37 +250,21 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
               transport={transport}
             />
           ) : (
-            <section className="rounded-lg border border-border bg-card shadow-lg">
-            <div className="grid grid-cols-4 border-b border-border bg-muted/60 text-xs font-medium tracking-wide uppercase">
-              {steps.map((step) => {
-                const isDone = activeStep > step.num || (step.num === 4 && Boolean(shareResult));
-                const isCurrent = activeStep === step.num && !shareResult;
-                return (
-                  <div
-                    key={step.num}
-                    className={`flex items-center gap-1.5 border-r border-border px-3 py-2.5 last:border-r-0 ${isDone
-                      ? 'text-emerald-400'
-                      : isCurrent
-                        ? 'text-primary'
-                        : 'text-muted-foreground'
-                      }`}
-                  >
-                    <span className="tabular-nums">{step.num}.</span>
-                    <span>{step.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-col gap-5 p-6 sm:p-7">
+            <ShareFlowCard
+              railTitle="Transfer Flow"
+              steps={steps}
+              activeStep={activeStep}
+              completed={Boolean(shareResult)}
+              footerItems={['AES-256-GCM', '0 B – 100 MB', '24H EXPIRY']}
+            >
               <div>
                 <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                  {shareResult ? 'Share sealed and ready' : 'Send an encrypted file'}
+                  {shareResult ? 'Share sealed and ready' : 'Choose a file to send'}
                 </h1>
                 <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
                   {shareResult
                     ? 'Your file is encrypted and stored. Anyone with this Share Link can decrypt it.'
-                    : 'Encrypted locally with AES-GCM before upload. The Decryption Key stays in the URL #fragment.'}
+                    : 'A fresh Decryption Key is generated on your device and kept in the URL #fragment.'}
                 </p>
               </div>
 
@@ -288,22 +273,24 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                   onDrop={(event) => void handleDrop(event)}
-                  className={`flex flex-col items-center justify-center rounded-md border border-dashed px-6 py-9 text-center transition-colors duration-150 ${dragging
-                    ? 'border-primary bg-primary/5'
-                    : 'border-border bg-muted/40 hover:border-zinc-500'
-                    }`}
+                  className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-9 text-center transition-colors duration-150 ${
+                    dragging
+                      ? 'border-primary bg-primary/5'
+                      : 'border-neutral-700 bg-background hover:border-neutral-500'
+                  }`}
                 >
                   <Upload className="mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
                   <p className="text-sm font-medium text-foreground">
                     Drop a file to encrypt &amp; share
                   </p>
-                  <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  <p className="mt-1 font-mono text-xs text-muted-foreground tabular-nums">
                     Single file · Greater than 0 bytes up to 100 MB
                   </p>
                   <label
                     htmlFor="file-upload"
-                    className={`mt-4 inline-flex cursor-pointer items-center rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-within:ring-2 focus-within:ring-ring ${uploading ? 'pointer-events-none opacity-50' : ''
-                      }`}
+                    className={`mt-4 inline-flex cursor-pointer items-center rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-within:ring-2 focus-within:ring-ring ${
+                      uploading ? 'pointer-events-none opacity-50' : ''
+                    }`}
                   >
                     Choose file
                   </label>
@@ -318,7 +305,7 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
               )}
 
               {uploading && (
-                <div className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/40 p-4">
+                <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-background p-4">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-foreground">
                       {stage ? STAGE_LABELS[stage] : 'Processing...'}
@@ -346,7 +333,7 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
               {uploadError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-md border border-destructive/50 bg-destructive/10 px-3.5 py-3 text-sm text-red-300"
+                  className="flex items-start gap-2.5 rounded-lg border border-destructive/50 bg-destructive/10 px-3.5 py-3 text-sm text-red-300"
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
                   <span>{uploadError}</span>
@@ -358,7 +345,7 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
                   <div className="flex flex-col gap-2">
                     <label
                       htmlFor="share-link"
-                      className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
+                      className="font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase"
                     >
                       Share Link
                     </label>
@@ -368,21 +355,21 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
                         type="text"
                         readOnly
                         value={shareResult.shareLink}
-                        className="w-full flex-1 rounded-md border border-input bg-muted px-3 py-2 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                        className="w-full flex-1 rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                       />
                       <button
                         type="button"
                         onClick={() => void handleCopyLink()}
-                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {copied ? (
                           <>
-                            <Check className="h-4 w-4" aria-hidden="true" />
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Copied</span>
                           </>
                         ) : (
                           <>
-                            <Copy className="h-4 w-4" aria-hidden="true" />
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Copy Share Link</span>
                           </>
                         )}
@@ -390,16 +377,16 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
                     </div>
                   </div>
 
-                  <div className="flex flex-col items-center gap-2 rounded-md border border-border bg-muted/40 p-4">
+                  <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-background p-4">
                     <ShareQrCode value={shareResult.shareLink} />
                     <p className="text-xs text-muted-foreground">
                       Scan with a phone camera to open this Share Link
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs text-muted-foreground">
                     <div className="flex items-center gap-1.5 tabular-nums">
-                      <Clock className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                      <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                       <span>
                         Expires in 24 hours
                         {formattedExpiry ? ` (${formattedExpiry})` : ''}
@@ -408,7 +395,7 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
                     <button
                       type="button"
                       onClick={handleReset}
-                      className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary"
+                      className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground hover:text-primary"
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Send another file</span>
@@ -416,14 +403,7 @@ export default function App({ transport = axiosShareTransport }: AppProps) {
                   </div>
                 </div>
               )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-xs text-muted-foreground tabular-nums">
-                <span>AES-256-GCM</span>
-                <span>0 B – 100 MB</span>
-                <span>24h Expiry</span>
-              </div>
-            </div>
-          </section>
+            </ShareFlowCard>
           )}
         </div>
       </main>
