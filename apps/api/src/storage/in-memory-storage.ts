@@ -1,12 +1,14 @@
 import type {
   CreatePresignedGetUrlParams,
   CreatePresignedPutUrlParams,
+  DeleteObjectParams,
   StoragePort,
 } from './storage-port.js';
 
 export interface InMemoryStorage extends StoragePort {
   readonly issuedPutUrls: Map<string, { contentLength: number; url: string }>;
   readonly issuedGetUrls: Map<string, string>;
+  readonly deletedObjects: string[];
 }
 
 /**
@@ -15,10 +17,12 @@ export interface InMemoryStorage extends StoragePort {
 export function createInMemoryStorage(): InMemoryStorage {
   const issuedPutUrls = new Map<string, { contentLength: number; url: string }>();
   const issuedGetUrls = new Map<string, string>();
+  const deletedObjects: string[] = [];
 
   return {
     issuedPutUrls,
     issuedGetUrls,
+    deletedObjects,
     async createPresignedPutUrl({ shareToken, contentLength }: CreatePresignedPutUrlParams) {
       const url = `https://storage.local/shares/${shareToken}?contentLength=${contentLength}`;
       issuedPutUrls.set(shareToken, { contentLength, url });
@@ -28,6 +32,9 @@ export function createInMemoryStorage(): InMemoryStorage {
       const url = `https://storage.local/shares/${shareToken}`;
       issuedGetUrls.set(shareToken, url);
       return url;
+    },
+    async deleteObject({ shareToken }: DeleteObjectParams) {
+      deletedObjects.push(shareToken);
     },
   };
 }

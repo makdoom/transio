@@ -4,6 +4,7 @@ import {
   Clock,
   Download,
   FileCheck2,
+  Flame,
   KeyRound,
   RotateCcw,
   ShieldCheck,
@@ -21,6 +22,7 @@ import {
   type ShareTransport,
 } from '@/lib/share-transport';
 import {
+  burnShare,
   downloadAndDecryptShare,
   fetchShareDetails,
   ShareError,
@@ -63,6 +65,12 @@ const ERROR_META: Record<ShareErrorCode, ErrorMeta> = {
     hideShareDetails: true,
     hideDownloadButton: true,
   },
+  burned: {
+    title: 'This Share was burned',
+    retryable: false,
+    hideShareDetails: true,
+    hideDownloadButton: true,
+  },
   missing_key: {
     title: 'Missing Decryption Key',
     retryable: false,
@@ -97,18 +105,29 @@ const RECIPIENT_STEPS: FlowStep[] = [
   { num: 4, label: 'Save file', description: 'Original name' },
 ];
 
-const RECIPIENT_FOOTER_ITEMS = ['AES-256-GCM', 'ZERO-KNOWLEDGE', '24H EXPIRY'];
+const RECIPIENT_FOOTER_ITEMS = ['AES-256-GCM', 'ZERO-KNOWLEDGE', 'TIMED OR BURN'];
+
+function BurnNoticeBanner({ message }: { message: string }) {
+  return (
+    <Alert className="border-amber-500/40 bg-amber-500/10 text-amber-200">
+      <Flame className="h-4 w-4 text-amber-400" aria-hidden="true" />
+      <AlertDescription className="text-xs leading-relaxed text-amber-200">
+        {message}
+      </AlertDescription>
+    </Alert>
+  );
+}
 
 type RecipientState =
   | { status: 'loading' }
   | { status: 'ready'; details: ShareDetails }
   | {
-      status: 'downloading';
-      details: ShareDetails;
-      stage: DownloadShareStage;
-      progress: number;
-    }
-  | { status: 'decrypted'; file: DecryptedShareFile }
+    status: 'downloading';
+    details: ShareDetails;
+    stage: DownloadShareStage;
+    progress: number;
+  }
+  | { status: 'decrypted'; file: DecryptedShareFile; burned: boolean }
   | { status: 'error'; error: ShareError; details: ShareDetails | null };
 
 function getInitialKeyError(decryptionKey: string): ShareError | null {
@@ -199,7 +218,16 @@ export function RecipientShareView({
           );
         },
       });
-      setState({ status: 'decrypted', file });
+      let burned = false;
+      if (shareDetails.burnOnDownload) {
+        try {
+          await burnShare(shareToken, transport);
+          burned = true;
+        } catch {
+          // Do not block the recipient from saving an already-decrypted file.
+        }
+      }
+      setState({ status: 'decrypted', file, burned });
       triggerBrowserDownload(file);
     } catch (err) {
       setState({ status: 'error', error: toShareError(err), details: shareDetails });
@@ -207,6 +235,8 @@ export function RecipientShareView({
   }
 
   const decryptedFile = effectiveState.status === 'decrypted' ? effectiveState.file : null;
+  const isBurnedAfterDownload =
+    effectiveState.status === 'decrypted' ? effectiveState.burned : false;
   const shareError = effectiveState.status === 'error' ? effectiveState.error : null;
   const isDownloading = effectiveState.status === 'downloading';
 
@@ -277,6 +307,10 @@ export function RecipientShareView({
               </span>
             </div>
 
+            {shareDetails.burnOnDownload && (
+              <BurnNoticeBanner message="Burn on Download is enabled — this Share will be permanently deleted after you download it." />
+            )}
+
             {effectiveState.status === 'downloading' && (
               <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-background p-4">
                 <div className="flex items-center justify-between text-xs">
@@ -325,6 +359,10 @@ export function RecipientShareView({
             </div>
             <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           </div>
+
+          {isBurnedAfterDownload && (
+            <BurnNoticeBanner message="This Share has been burned and its Encrypted Blob has been removed from storage." />
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Button

@@ -1,8 +1,9 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type {
   CreatePresignedGetUrlParams,
   CreatePresignedPutUrlParams,
+  DeleteObjectParams,
   StoragePort,
 } from './storage-port.js';
 
@@ -51,6 +52,14 @@ export function createR2Storage({
       });
 
       return getSignedUrl(client, command, { expiresIn: presignExpiresInSeconds });
+    },
+    async deleteObject({ shareToken }: DeleteObjectParams) {
+      const command = new DeleteObjectCommand({
+        Bucket: bucketName,
+        Key: `shares/${shareToken}`,
+      });
+
+      await client.send(command);
     },
   };
 }

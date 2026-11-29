@@ -6,9 +6,13 @@ export interface HealthStatus {
   database: 'connected' | 'disconnected';
 }
 
+export type ExpiryPreset = '1h' | '5h' | '24h' | '7d';
+
 export interface CreateShareInput {
   ciphertextSizeBytes: number;
   encryptedMetadata: string;
+  expiryPreset?: ExpiryPreset;
+  burnOnDownload?: boolean;
 }
 
 export interface CreateShareResult {
@@ -20,6 +24,7 @@ export interface CreateShareResult {
 export interface ShareDetails {
   encryptedMetadata: string;
   ciphertextSizeBytes: number;
+  burnOnDownload: boolean;
   expiresAt: string;
   getUrl: string;
 }
@@ -48,6 +53,7 @@ export interface ShareTransport {
   ): Promise<void>;
   completeShare(shareToken: string): Promise<void>;
   getShare(shareToken: string, options?: RequestOptions): Promise<ShareDetails>;
+  burnShare(shareToken: string): Promise<void>;
   downloadEncryptedBlob(
     getUrl: string,
     expectedSizeBytes: number,
@@ -123,14 +129,25 @@ export function createAxiosShareTransport(
             );
           }
           if (error.response?.status === 410) {
+            const code = (error.response.data as { code?: string } | undefined)?.code;
+            if (code === 'SHARE_BURNED') {
+              throw new ShareError(
+                'burned',
+                'This Share was burned after download and is no longer available.',
+              );
+            }
             throw new ShareError(
               'expired',
-              'This Share has expired. Shares are automatically removed after 24 hours.',
+              'This Share has expired and its Encrypted Blob has been removed.',
             );
           }
         }
         throw new ShareError('unknown', 'Unable to load this Share right now. Please try again.');
       }
+    },
+
+    async burnShare(shareToken: string): Promise<void> {
+      await client.post(`/shares/${shareToken}/burn`);
     },
 
     async downloadEncryptedBlob(

@@ -8,11 +8,12 @@ import {
 } from './crypto';
 import {
   axiosShareTransport,
+  type ExpiryPreset,
   type ShareDetails,
   type ShareTransport,
 } from './share-transport';
 
-export type { ShareDetails, ShareTransport };
+export type { ExpiryPreset, ShareDetails, ShareTransport };
 
 export const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024;
 
@@ -20,6 +21,8 @@ export interface CreatedShare {
   shareToken: string;
   shareLink: string;
   expiresAt: string;
+  expiryPreset: ExpiryPreset;
+  burnOnDownload: boolean;
 }
 
 export function validateShareFile(file: File): string | null {
@@ -48,6 +51,8 @@ async function readFileAsArrayBuffer(file: File): Promise<ArrayBuffer> {
 export type CreateShareStage = 'encrypting' | 'uploading' | 'completing';
 
 export interface CreateShareOptions {
+  expiryPreset?: ExpiryPreset;
+  burnOnDownload?: boolean;
   onStageChange?: (stage: CreateShareStage) => void;
   onProgress?: (percent: number) => void;
   transport?: ShareTransport;
@@ -83,9 +88,14 @@ export async function createEncryptedShare(
     ),
   ]);
 
+  const expiryPreset = options?.expiryPreset ?? '24h';
+  const burnOnDownload = options?.burnOnDownload ?? false;
+
   const created = await transport.createShare({
     ciphertextSizeBytes: encryptedBlob.byteLength,
     encryptedMetadata,
+    expiryPreset,
+    burnOnDownload,
   });
 
   options?.onStageChange?.('uploading');
@@ -102,6 +112,8 @@ export async function createEncryptedShare(
     shareToken: created.shareToken,
     shareLink: buildShareLink(created.shareToken, decryptionKey),
     expiresAt: created.expiresAt,
+    expiryPreset,
+    burnOnDownload,
   };
 }
 
@@ -140,6 +152,7 @@ export function parseShareLocation(pathname: string, hash: string): ParsedShareL
 export type ShareErrorCode =
   | 'not_found'
   | 'expired'
+  | 'burned'
   | 'missing_key'
   | 'download_interrupted'
   | 'decryption_failed'
@@ -180,6 +193,17 @@ export async function fetchShareDetails(
   signal?: AbortSignal,
 ): Promise<ShareDetails> {
   return transport.getShare(shareToken, { signal });
+}
+
+/**
+ * Confirms download completion for a Burn on Download Share so the server
+ * permanently invalidates it and deletes its Encrypted Blob.
+ */
+export async function burnShare(
+  shareToken: string,
+  transport: ShareTransport = axiosShareTransport,
+): Promise<void> {
+  return transport.burnShare(shareToken);
 }
 
 /**

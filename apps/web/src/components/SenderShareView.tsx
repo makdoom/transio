@@ -3,17 +3,23 @@ import {
   Check,
   Clock,
   Copy,
+  Flame,
   RotateCcw,
   Upload,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { ShareFlowCard, type FlowStep } from '@/components/ShareFlowCard';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
 import { formatExpiryTimestamp } from '@/lib/format';
-import type { ShareTransport } from '@/lib/share-transport';
+import type { ExpiryPreset, ShareTransport } from '@/lib/share-transport';
 
 const ShareQrCode = lazy(() =>
   import('@/components/ShareQrCode').then((mod) => ({ default: mod.ShareQrCode })),
@@ -25,14 +31,21 @@ import {
   type CreateShareStage,
 } from '@/lib/shares';
 
+const EXPIRY_OPTIONS: { value: ExpiryPreset; label: string; shortLabel: string }[] = [
+  { value: '1h', label: '1 hour', shortLabel: '1H' },
+  { value: '5h', label: '5 hours', shortLabel: '5H' },
+  { value: '24h', label: '24 hours', shortLabel: '24H' },
+  { value: '7d', label: '7 days', shortLabel: '7D' },
+];
+
 const SENDER_STEPS: FlowStep[] = [
   { num: 1, label: 'Select file', description: 'Up to 100 MB' },
   { num: 2, label: 'Encrypt locally', description: 'AES-256-GCM' },
   { num: 3, label: 'Upload blob', description: 'Direct to storage' },
-  { num: 4, label: 'Share link', description: '24h auto-expiry' },
+  { num: 4, label: 'Share link', description: 'Timed or burn' },
 ];
 
-const SENDER_FOOTER_ITEMS = ['AES-256-GCM', '0 B – 100 MB', '24H EXPIRY'];
+const SENDER_FOOTER_ITEMS = ['AES-256-GCM', '0 B – 100 MB', 'TIMED OR BURN'];
 
 const STAGE_LABELS: Record<CreateShareStage, string> = {
   encrypting: 'Encrypting locally with AES-GCM...',
@@ -80,6 +93,9 @@ function ShareResultPanel({ shareResult, onReset, onCopyError }: ShareResultPane
   }
 
   const formattedExpiry = formatExpiryTimestamp(shareResult.expiresAt);
+  const expiryLabel =
+    EXPIRY_OPTIONS.find((option) => option.value === shareResult.expiryPreset)?.label ??
+    shareResult.expiryPreset;
 
   return (
     <div className="flex flex-col gap-4">
@@ -128,12 +144,23 @@ function ShareResultPanel({ shareResult, onReset, onCopyError }: ShareResultPane
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs text-muted-foreground">
-        <div className="flex items-center gap-1.5 tabular-nums">
-          <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          <span>
-            Expires in 24 hours
-            {formattedExpiry ? ` (${formattedExpiry})` : ''}
+        <div className="flex flex-wrap items-center gap-3 tabular-nums">
+          <span className="flex items-center gap-1.5">
+            <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <span>
+              Expires in {expiryLabel}
+              {formattedExpiry ? ` (${formattedExpiry})` : ''}
+            </span>
           </span>
+          {shareResult.burnOnDownload && (
+            <Badge
+              variant="outline"
+              className="gap-1 border-amber-500/40 bg-amber-500/10 font-mono text-[11px] font-medium text-amber-300"
+            >
+              <Flame className="h-3 w-3 text-amber-400" aria-hidden="true" />
+              <span>Burn on Download</span>
+            </Badge>
+          )}
         </div>
         <Button
           type="button"
@@ -160,6 +187,8 @@ interface SenderShareViewProps {
 export function SenderShareView({ transport }: SenderShareViewProps) {
   const [state, setState] = useState<SenderState>({ status: 'idle' });
   const [dragging, setDragging] = useState(false);
+  const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>('24h');
+  const [burnOnDownload, setBurnOnDownload] = useState(false);
 
   const isProcessing = state.status === 'processing';
   const shareResult = state.status === 'ready' ? state.result : null;
@@ -176,6 +205,8 @@ export function SenderShareView({ transport }: SenderShareViewProps) {
     try {
       const result = await createEncryptedShare(file, {
         transport,
+        expiryPreset,
+        burnOnDownload,
         onStageChange: (nextStage) => {
           setState((prev) =>
             prev.status === 'processing'
@@ -261,37 +292,124 @@ export function SenderShareView({ transport }: SenderShareViewProps) {
       </div>
 
       {!shareResult && (
-        <div
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={(event) => void handleDrop(event)}
-          className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-9 text-center transition-colors duration-150 ${dragging
+        <div className="flex flex-col gap-3">
+          <div className="rounded-lg border border-border bg-background/80 p-4">
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <Label
+                  id="expiry-label"
+                  className="flex items-center gap-1.5 font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase"
+                >
+                  <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>Expires after</span>
+                </Label>
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {EXPIRY_OPTIONS.find((option) => option.value === expiryPreset)?.label}
+                </span>
+              </div>
+
+              <RadioGroup
+                aria-labelledby="expiry-label"
+                value={expiryPreset}
+                disabled={isProcessing}
+                onValueChange={(value) => setExpiryPreset(value as ExpiryPreset)}
+                className="grid grid-cols-4 gap-2"
+              >
+                {EXPIRY_OPTIONS.map((option) => {
+                  const selected = expiryPreset === option.value;
+                  const itemId = `expiry-${option.value}`;
+                  return (
+                    <Label
+                      key={option.value}
+                      htmlFor={itemId}
+                      className={`flex min-h-10 cursor-pointer items-center justify-center rounded-md border px-2 py-2 font-mono text-xs transition-colors ${
+                        isProcessing ? 'cursor-not-allowed opacity-50' : ''
+                      } ${
+                        selected
+                          ? 'border-primary bg-primary/12 font-semibold text-primary shadow-xs'
+                          : 'border-border bg-card text-muted-foreground hover:border-neutral-600 hover:text-foreground'
+                      }`}
+                    >
+                      <RadioGroupItem
+                        id={itemId}
+                        value={option.value}
+                        aria-label={option.label}
+                        className="sr-only"
+                      />
+                      <span>{option.shortLabel}</span>
+                    </Label>
+                  );
+                })}
+              </RadioGroup>
+            </div>
+
+            <Separator className="my-3.5" />
+
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`flex size-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                    burnOnDownload
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-400'
+                      : 'border-border bg-card text-muted-foreground'
+                  }`}
+                >
+                  <Flame className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <Label
+                    htmlFor="burn-on-download"
+                    className="cursor-pointer text-sm font-medium text-foreground"
+                  >
+                    Burn on Download
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Permanently delete after first download
+                  </p>
+                </div>
+              </div>
+
+              <Switch
+                id="burn-on-download"
+                checked={burnOnDownload}
+                disabled={isProcessing}
+                onCheckedChange={setBurnOnDownload}
+              />
+            </div>
+          </div>
+
+          <div
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={(event) => void handleDrop(event)}
+            className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-9 text-center transition-colors duration-150 ${dragging
               ? 'border-primary bg-primary/5'
               : 'border-neutral-700 bg-background hover:border-neutral-500'
-            }`}
-        >
-          <Upload className="mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
-          <p className="text-sm font-medium text-foreground">
-            Drop a file to encrypt &amp; share
-          </p>
-          <p className="mt-1 font-mono text-xs text-muted-foreground tabular-nums">
-            Single file · Greater than 0 bytes up to 100 MB
-          </p>
-          <Button
-            asChild
-            size="sm"
-            className={`mt-4 text-xs font-semibold ${isProcessing ? 'pointer-events-none opacity-50' : 'cursor-pointer'
               }`}
           >
-            <label htmlFor="file-upload">Choose file</label>
-          </Button>
-          <input
-            id="file-upload"
-            type="file"
-            disabled={isProcessing}
-            onChange={(event) => void handleFileChange(event)}
-            className="sr-only"
-          />
+            <Upload className="mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
+            <p className="text-sm font-medium text-foreground">
+              Drop a file to encrypt &amp; share
+            </p>
+            <p className="mt-1 font-mono text-xs text-muted-foreground tabular-nums">
+              Single file · Greater than 0 bytes up to 100 MB
+            </p>
+            <Button
+              asChild
+              size="sm"
+              className={`mt-4 text-xs font-semibold ${isProcessing ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+                }`}
+            >
+              <label htmlFor="file-upload">Choose file</label>
+            </Button>
+            <input
+              id="file-upload"
+              type="file"
+              disabled={isProcessing}
+              onChange={(event) => void handleFileChange(event)}
+              className="sr-only"
+            />
+          </div>
         </div>
       )}
 

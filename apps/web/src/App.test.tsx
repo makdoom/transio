@@ -74,6 +74,31 @@ describe('Sender Share creation', () => {
     expect(transport.completedTokens).toEqual(['tok_mem_1_1234567890']);
   });
 
+  it('lets the sender choose an expiry preset (1h, 5h, 24h, 7d) and Burn on Download before uploading', async () => {
+    const user = userEvent.setup();
+    const transport = createInMemoryShareTransport();
+
+    render(<App transport={transport} />);
+
+    const fiveHoursOption = await screen.findByRole('radio', { name: /5 hours/i });
+    await user.click(fiveHoursOption);
+
+    const burnToggle = screen.getByRole('switch', { name: /burn on download/i });
+    await user.click(burnToggle);
+
+    const fileInput = screen.getByLabelText(/choose file/i);
+    const file = new File(['burnable content'], 'secret.txt', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    await screen.findByLabelText(/share link/i);
+    expect(transport.createdPayloads[0]).toMatchObject({
+      expiryPreset: '5h',
+      burnOnDownload: true,
+    });
+    expect(screen.getByText(/expires in 5 hours/i)).toBeInTheDocument();
+    expect(screen.getByText(/burn on download/i)).toBeInTheDocument();
+  });
+
   it('rejects empty (0-byte) and over-100 MB files with a clear validation error without uploading', async () => {
     const user = userEvent.setup();
     const transport = createInMemoryShareTransport();
@@ -279,7 +304,7 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/share has expired/i);
-    expect(alert).toHaveTextContent(/24 hours/i);
+    expect(alert).toHaveTextContent(/encrypted blob has been removed/i);
     expect(screen.queryByRole('button', { name: /download & decrypt/i })).not.toBeInTheDocument();
   });
 
@@ -427,6 +452,57 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
       expect(await screen.findByText('retry.txt')).toBeInTheDocument();
       expect(transport.downloadedUrls).toHaveLength(2);
+    } finally {
+      URL.createObjectURL = originalCreateObjectUrl;
+      URL.revokeObjectURL = originalRevokeObjectUrl;
+    }
+  });
+
+  it('shows a Burn on Download notice, burns the Share after decryption, and shows burned state on revisit', async () => {
+    const user = userEvent.setup();
+    const decryptionKey = await generateDecryptionKey();
+    const plaintext = new TextEncoder().encode('burn-after-reading');
+    const encryptedBlob = await encryptBlob(plaintext.buffer, decryptionKey);
+    const encryptedMetadata = await encryptMetadata(
+      { filename: 'one-time.txt', mimeType: 'text/plain' },
+      decryptionKey,
+    );
+
+    window.history.pushState({}, '', `/s/tok_burn_123456#${decryptionKey}`);
+
+    const transport = createInMemoryShareTransport();
+    transport.seedShare({
+      shareToken: 'tok_burn_123456',
+      status: 'active',
+      encryptedMetadata,
+      ciphertextSizeBytes: encryptedBlob.byteLength,
+      burnOnDownload: true,
+      expiresAt: new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString(),
+      blob: encryptedBlob.slice().buffer,
+    });
+
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn().mockReturnValue('blob:https://transio.local/burned');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      render(<App transport={transport} />);
+
+      expect(await screen.findByText(/burn on download is enabled/i)).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /download & decrypt/i }));
+
+      expect(await screen.findByText('one-time.txt')).toBeInTheDocument();
+      expect(screen.getByText(/this share has been burned/i)).toBeInTheDocument();
+      expect(transport.burnedTokens).toEqual(['tok_burn_123456']);
+
+      cleanup();
+      render(<App transport={transport} />);
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(/this share was burned/i);
     } finally {
       URL.createObjectURL = originalCreateObjectUrl;
       URL.revokeObjectURL = originalRevokeObjectUrl;

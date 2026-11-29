@@ -8,6 +8,7 @@ dotenv.config();
 
 import { buildApp } from './app.js';
 import { createDb, DEFAULT_DATABASE_URL } from './db/index.js';
+import { runShareCleanupSweep } from './shares/cleanup.js';
 import { createInMemoryStorage } from './storage/in-memory-storage.js';
 import { createR2Storage } from './storage/r2-storage.js';
 
@@ -52,7 +53,16 @@ const app = buildApp({
   logger: true,
 });
 
+const CLEANUP_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+const cleanupTimer = setInterval(() => {
+  void runShareCleanupSweep({ db, storage, logger: app.log }).catch((error) => {
+    app.log.error(error, 'Share cleanup sweep failed');
+  });
+}, CLEANUP_SWEEP_INTERVAL_MS);
+cleanupTimer.unref();
+
 const shutdown = async () => {
+  clearInterval(cleanupTimer);
   await app.close();
   await client.end();
   process.exit(0);
