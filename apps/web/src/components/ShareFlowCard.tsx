@@ -44,32 +44,29 @@ export function ShareFlowCard({
                 {!isLast && (
                   <span
                     aria-hidden="true"
-                    className={`absolute top-4 left-[5px] h-[calc(100%+0.75rem)] w-px ${
-                      isDone ? 'bg-foreground/40' : 'bg-border'
-                    }`}
+                    className={`absolute top-4 left-1.25 h-[calc(100%+0.75rem)] w-px ${isDone ? 'bg-foreground/40' : 'bg-border'
+                      }`}
                   />
                 )}
                 <span
                   aria-hidden="true"
-                  className={`relative z-10 mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center rounded-full ${
-                    isCurrent
+                  className={`relative z-10 mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center rounded-full ${isCurrent
                       ? 'bg-primary ring-4 ring-primary/15'
                       : isDone
                         ? 'bg-foreground text-background'
                         : 'border border-neutral-600 bg-background'
-                  }`}
+                    }`}
                 >
-                  {isDone && <Check className="h-2 w-2 stroke-[3]" />}
+                  {isDone && <Check className="h-2 w-2 stroke-3" />}
                 </span>
                 <div className="min-w-0">
                   <div
-                    className={`text-xs leading-tight ${
-                      isCurrent
+                    className={`text-xs leading-tight ${isCurrent
                         ? 'font-semibold text-primary'
                         : isDone
                           ? 'font-medium text-foreground'
                           : 'font-medium text-muted-foreground'
-                    }`}
+                      }`}
                   >
                     {step.label}
                   </div>

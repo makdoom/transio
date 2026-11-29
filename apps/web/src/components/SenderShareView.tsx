@@ -119,7 +119,7 @@ function ShareResultPanel({ shareResult, onReset, onCopyError }: ShareResultPane
       </div>
 
       <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-background p-4">
-        <Suspense fallback={<div className="h-[168px] w-[168px] animate-pulse rounded bg-secondary" />}>
+        <Suspense fallback={<div className="h-42 w-42 animate-pulse rounded bg-secondary" />}>
           <ShareQrCode value={shareResult.shareLink} />
         </Suspense>
         <p className="text-xs text-muted-foreground">
@@ -265,11 +265,10 @@ export function SenderShareView({ transport }: SenderShareViewProps) {
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={(event) => void handleDrop(event)}
-          className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-9 text-center transition-colors duration-150 ${
-            dragging
+          className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-9 text-center transition-colors duration-150 ${dragging
               ? 'border-primary bg-primary/5'
               : 'border-neutral-700 bg-background hover:border-neutral-500'
-          }`}
+            }`}
         >
           <Upload className="mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
           <p className="text-sm font-medium text-foreground">
@@ -281,9 +280,8 @@ export function SenderShareView({ transport }: SenderShareViewProps) {
           <Button
             asChild
             size="sm"
-            className={`mt-4 text-xs font-semibold ${
-              isProcessing ? 'pointer-events-none opacity-50' : 'cursor-pointer'
-            }`}
+            className={`mt-4 text-xs font-semibold ${isProcessing ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+              }`}
           >
             <label htmlFor="file-upload">Choose file</label>
           </Button>
