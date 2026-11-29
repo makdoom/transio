@@ -126,14 +126,3 @@ Run from the repository root:
 | `pnpm typecheck` | Run TypeScript typechecking across all packages |
 | `pnpm lint` | Run `oxlint` |
 | `pnpm test` | Run Vitest suites across all packages |
-
----
-
-## Architecture & Docs
-
-- [Product Overview](PRODUCT.md) — Scope, limits, and product principles
-- [Domain Glossary](GLOSSARY.md) — Core terminology (`Share`, `Share Token`, `Decryption Key`, `Share Link`, `Encrypted Blob`, `Encrypted Metadata`)
-- Architecture Decision Records:
-  - [ADR 0001: Client-side E2EE via URL Fragment](docs/adr/0001-client-side-e2ee-via-url-fragment.md)
-  - [ADR 0002: Vite, Fastify & pnpm Monorepo](docs/adr/0002-vite-fastify-pnpm-monorepo.md)
-  - [ADR 0003: R2 Presigned Uploads & Postgres](docs/adr/0003-r2-presigned-uploads-and-postgres.md)
