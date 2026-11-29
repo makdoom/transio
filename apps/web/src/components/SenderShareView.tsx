@@ -1,0 +1,340 @@
+import {
+  AlertCircle,
+  Check,
+  Clock,
+  Copy,
+  RotateCcw,
+  Upload,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { ShareFlowCard, type FlowStep } from '@/components/ShareFlowCard';
+import { ShareQrCode } from '@/components/ShareQrCode';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
+import type { ShareTransport } from '@/lib/share-transport';
+import {
+  createEncryptedShare,
+  validateShareFile,
+  type CreatedShare,
+  type CreateShareStage,
+} from '@/lib/shares';
+
+const SENDER_STEPS: FlowStep[] = [
+  { num: 1, label: 'Select file', description: 'Up to 100 MB' },
+  { num: 2, label: 'Encrypt locally', description: 'AES-256-GCM' },
+  { num: 3, label: 'Upload blob', description: 'Direct to storage' },
+  { num: 4, label: 'Share link', description: '24h auto-expiry' },
+];
+
+const SENDER_FOOTER_ITEMS = ['AES-256-GCM', '0 B – 100 MB', '24H EXPIRY'];
+
+const STAGE_LABELS: Record<CreateShareStage, string> = {
+  encrypting: 'Encrypting locally with AES-GCM...',
+  uploading: 'Uploading Encrypted Blob...',
+  completing: 'Activating Share...',
+};
+
+type SenderState =
+  | { status: 'idle' }
+  | { status: 'processing'; stage: CreateShareStage; progress: number }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; result: CreatedShare };
+
+function formatExpiryTimestamp(isoString: string): string | null {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+interface ShareResultPanelProps {
+  shareResult: CreatedShare;
+  onReset: () => void;
+  onCopyError: (message: string) => void;
+}
+
+function ShareResultPanel({ shareResult, onReset, onCopyError }: ShareResultPanelProps) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyLink() {
+    try {
+      await navigator.clipboard.writeText(shareResult.shareLink);
+      setCopied(true);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+      }, 2000);
+    } catch {
+      onCopyError('Could not copy Share Link to clipboard.');
+    }
+  }
+
+  const formattedExpiry = formatExpiryTimestamp(shareResult.expiresAt);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2">
+        <label
+          htmlFor="share-link"
+          className="font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase"
+        >
+          Share Link
+        </label>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input
+            id="share-link"
+            type="text"
+            readOnly
+            value={shareResult.shareLink}
+            className="flex-1 bg-background font-mono text-xs"
+          />
+          <Button
+            type="button"
+            onClick={() => void handleCopyLink()}
+            className="shrink-0 cursor-pointer text-xs font-semibold"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Copy Share Link</span>
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-background p-4">
+        <ShareQrCode value={shareResult.shareLink} />
+        <p className="text-xs text-muted-foreground">
+          Scan with a phone camera to open this Share Link
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs text-muted-foreground">
+        <div className="flex items-center gap-1.5 tabular-nums">
+          <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          <span>
+            Expires in 24 hours
+            {formattedExpiry ? ` (${formattedExpiry})` : ''}
+          </span>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          onClick={onReset}
+          className="cursor-pointer gap-1 text-foreground hover:text-primary"
+        >
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Send another file</span>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+interface SenderShareViewProps {
+  transport: ShareTransport;
+}
+
+/**
+ * Sender-side E2EE file selection, encryption, direct upload, and Share Link view.
+ */
+export function SenderShareView({ transport }: SenderShareViewProps) {
+  const [state, setState] = useState<SenderState>({ status: 'idle' });
+  const [dragging, setDragging] = useState(false);
+
+  const isProcessing = state.status === 'processing';
+  const shareResult = state.status === 'ready' ? state.result : null;
+
+  async function processFile(file: File) {
+    const validationError = validateShareFile(file);
+    if (validationError) {
+      setState({ status: 'error', message: validationError });
+      return;
+    }
+
+    setState({ status: 'processing', stage: 'encrypting', progress: 0 });
+
+    try {
+      const result = await createEncryptedShare(file, {
+        transport,
+        onStageChange: (nextStage) => {
+          setState((prev) =>
+            prev.status === 'processing'
+              ? { status: 'processing', stage: nextStage, progress: prev.progress }
+              : prev,
+          );
+        },
+        onProgress: (nextProgress) => {
+          setState((prev) =>
+            prev.status === 'processing'
+              ? { status: 'processing', stage: prev.stage, progress: nextProgress }
+              : prev,
+          );
+        },
+      });
+      setState({ status: 'ready', result });
+    } catch (error) {
+      setState({
+        status: 'error',
+        message: error instanceof Error ? error.message : 'Failed to create encrypted share',
+      });
+    }
+  }
+
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) {
+      return;
+    }
+    await processFile(file);
+  }
+
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (!isProcessing) {
+      setDragging(true);
+    }
+  }
+
+  function handleDragLeave() {
+    setDragging(false);
+  }
+
+  async function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    if (isProcessing) {
+      return;
+    }
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      await processFile(file);
+    }
+  }
+
+  const activeStep =
+    state.status === 'ready'
+      ? 4
+      : state.status === 'processing'
+        ? state.stage === 'uploading' || state.stage === 'completing'
+          ? 3
+          : 2
+        : 1;
+
+  return (
+    <ShareFlowCard
+      railTitle="Transfer Flow"
+      steps={SENDER_STEPS}
+      activeStep={activeStep}
+      completed={state.status === 'ready'}
+      footerItems={SENDER_FOOTER_ITEMS}
+    >
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {shareResult ? 'Share sealed and ready' : 'Choose a file to send'}
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+          {shareResult
+            ? 'Your file is encrypted and stored. Anyone with this Share Link can decrypt it.'
+            : 'A fresh Decryption Key is generated on your device and kept in the URL #fragment.'}
+        </p>
+      </div>
+
+      {!shareResult && (
+        <div
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={(event) => void handleDrop(event)}
+          className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-9 text-center transition-colors duration-150 ${
+            dragging
+              ? 'border-primary bg-primary/5'
+              : 'border-neutral-700 bg-background hover:border-neutral-500'
+          }`}
+        >
+          <Upload className="mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
+          <p className="text-sm font-medium text-foreground">
+            Drop a file to encrypt &amp; share
+          </p>
+          <p className="mt-1 font-mono text-xs text-muted-foreground tabular-nums">
+            Single file · Greater than 0 bytes up to 100 MB
+          </p>
+          <Button
+            asChild
+            size="sm"
+            className={`mt-4 text-xs font-semibold ${
+              isProcessing ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+            }`}
+          >
+            <label htmlFor="file-upload">Choose file</label>
+          </Button>
+          <input
+            id="file-upload"
+            type="file"
+            disabled={isProcessing}
+            onChange={(event) => void handleFileChange(event)}
+            className="sr-only"
+          />
+        </div>
+      )}
+
+      {state.status === 'processing' && (
+        <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-background p-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-foreground">{STAGE_LABELS[state.stage]}</span>
+            <span className="font-mono text-primary tabular-nums">{state.progress}%</span>
+          </div>
+          <Progress
+            aria-label="Upload progress"
+            value={state.progress}
+            className="h-1.5 bg-secondary"
+          />
+        </div>
+      )}
+
+      {state.status === 'error' && (
+        <Alert
+          variant="destructive"
+          className="border-destructive/50 bg-destructive/10 text-red-300"
+        >
+          <AlertCircle className="h-4 w-4 text-destructive" aria-hidden="true" />
+          <AlertDescription className="text-red-300">{state.message}</AlertDescription>
+        </Alert>
+      )}
+
+      {shareResult && (
+        <ShareResultPanel
+          shareResult={shareResult}
+          onReset={() => setState({ status: 'idle' })}
+          onCopyError={(message) => setState({ status: 'error', message })}
+        />
+      )}
+    </ShareFlowCard>
+  );
+}

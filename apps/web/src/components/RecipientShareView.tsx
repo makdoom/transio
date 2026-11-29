@@ -10,6 +10,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ShareFlowCard, type FlowStep } from '@/components/ShareFlowCard';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
 import {
   axiosShareTransport,
   type ShareDetails,
@@ -112,6 +115,15 @@ const ERROR_META: Record<ShareErrorCode, ErrorMeta> = {
   },
 };
 
+const RECIPIENT_STEPS: FlowStep[] = [
+  { num: 1, label: 'Verify share', description: 'Check expiry' },
+  { num: 2, label: 'Fetch blob', description: 'Encrypted bytes' },
+  { num: 3, label: 'Decrypt locally', description: 'AES-256-GCM' },
+  { num: 4, label: 'Save file', description: 'Original name' },
+];
+
+const RECIPIENT_FOOTER_ITEMS = ['AES-256-GCM', 'ZERO-KNOWLEDGE', '24H EXPIRY'];
+
 export function RecipientShareView({
   shareToken,
   decryptionKey,
@@ -196,20 +208,13 @@ export function RecipientShareView({
         ? 2
         : 1;
 
-  const steps: FlowStep[] = [
-    { num: 1, label: 'Verify share', description: 'Check expiry' },
-    { num: 2, label: 'Fetch blob', description: 'Encrypted bytes' },
-    { num: 3, label: 'Decrypt locally', description: 'AES-256-GCM' },
-    { num: 4, label: 'Save file', description: 'Original name' },
-  ];
-
   return (
     <ShareFlowCard
       railTitle="Decrypt Flow"
-      steps={steps}
+      steps={RECIPIENT_STEPS}
       activeStep={activeStep}
       completed={Boolean(decryptedFile)}
-      footerItems={['AES-256-GCM', 'ZERO-KNOWLEDGE', '24H EXPIRY']}
+      footerItems={RECIPIENT_FOOTER_ITEMS}
     >
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
@@ -267,32 +272,24 @@ export function RecipientShareView({
                 </span>
                 <span className="font-mono text-primary tabular-nums">{progress}%</span>
               </div>
-              <div
-                role="progressbar"
+              <Progress
                 aria-label="Download progress"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={progress}
-                className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
-              >
-                <div
-                  className="h-full bg-primary transition-[width] duration-150 ease-out"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
+                value={progress}
+                className="h-1.5 bg-secondary"
+              />
             </div>
           )}
 
           {!(shareError && ERROR_META[shareError.code].hideDownloadButton) && (
-            <button
+            <Button
               type="button"
               disabled={downloading}
               onClick={() => void handleDownloadAndDecrypt()}
-              className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+              className="w-full cursor-pointer text-xs font-semibold"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
               <span>{downloading ? 'Downloading & Decrypting...' : 'Download & Decrypt'}</span>
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -315,14 +312,14 @@ export function RecipientShareView({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
+            <Button
               type="button"
               onClick={() => triggerBrowserDownload(decryptedFile)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="cursor-pointer text-xs font-semibold"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
               <span>Download again</span>
-            </button>
+            </Button>
 
             <a
               href="/"
@@ -336,45 +333,41 @@ export function RecipientShareView({
       )}
 
       {shareError && (
-        <div
-          role="alert"
-          className="flex flex-col gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-3.5 text-sm text-red-200"
+        <Alert
+          variant="destructive"
+          className="border-destructive/50 bg-destructive/10 text-red-200"
         >
-          <div className="flex items-start gap-2.5">
-            {ERROR_META[shareError.code].isKeyError ? (
-              <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-            ) : (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-            )}
-            <div className="flex flex-col gap-1">
-              <span className="font-semibold text-red-100">
-                {ERROR_META[shareError.code].title}
-              </span>
-              <span className="text-xs leading-relaxed text-red-200/90">
-                {shareError.message}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 pl-6">
-            {ERROR_META[shareError.code].retryable && shareDetails && (
-              <button
-                type="button"
-                onClick={() => void handleDownloadAndDecrypt()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          {ERROR_META[shareError.code].isKeyError ? (
+            <KeyRound className="h-4 w-4 text-destructive" aria-hidden="true" />
+          ) : (
+            <AlertCircle className="h-4 w-4 text-destructive" aria-hidden="true" />
+          )}
+          <AlertTitle className="text-red-100">
+            {ERROR_META[shareError.code].title}
+          </AlertTitle>
+          <AlertDescription className="gap-3 text-xs leading-relaxed text-red-200/90">
+            <span>{shareError.message}</span>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              {ERROR_META[shareError.code].retryable && shareDetails && (
+                <Button
+                  type="button"
+                  size="xs"
+                  onClick={() => void handleDownloadAndDecrypt()}
+                  className="cursor-pointer font-semibold"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Retry download</span>
+                </Button>
+              )}
+              <a
+                href="/"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-red-100 underline-offset-4 hover:underline"
               >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Retry download</span>
-              </button>
-            )}
-            <a
-              href="/"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-red-100 underline-offset-4 hover:underline"
-            >
-              <span>Send a new file</span>
-            </a>
-          </div>
-        </div>
+                <span>Send a new file</span>
+              </a>
+            </div>
+          </AlertDescription>
+        </Alert>
       )}
     </ShareFlowCard>
   );
