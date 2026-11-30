@@ -83,7 +83,7 @@ describe('Sender Share creation', () => {
     const fiveHoursOption = await screen.findByRole('radio', { name: /5 hours/i });
     await user.click(fiveHoursOption);
 
-    const burnToggle = screen.getByRole('switch', { name: /burn on download/i });
+    const burnToggle = screen.getByRole('switch', { name: /burn (on|after) download/i });
     await user.click(burnToggle);
 
     const fileInput = screen.getByLabelText(/choose file/i);
