@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -256,7 +256,7 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
       const downloadButton = await screen.findByRole('button', { name: /download & decrypt/i });
       expect(screen.getByText(new RegExp(`${encryptedBlob.byteLength}\\s*B`, 'i'))).toBeInTheDocument();
-      expect(screen.getByText(/2h (29|30)m remaining/i)).toBeInTheDocument();
+      expect(screen.getByText(/2h (29|30)m \d+s remaining/i)).toBeInTheDocument();
       expect(transport.downloadedUrls).toHaveLength(0);
 
       await user.click(downloadButton);
@@ -496,6 +496,7 @@ describe('Recipient Share Page & Download + Decrypt', () => {
 
       expect(await screen.findByText('one-time.txt')).toBeInTheDocument();
       expect(screen.getByText(/this share has been burned/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /download again/i })).not.toBeInTheDocument();
       expect(transport.burnedTokens).toEqual(['tok_burn_123456']);
 
       cleanup();
@@ -506,6 +507,53 @@ describe('Recipient Share Page & Download + Decrypt', () => {
     } finally {
       URL.createObjectURL = originalCreateObjectUrl;
       URL.revokeObjectURL = originalRevokeObjectUrl;
+    }
+  });
+
+  it('ticks the expiry countdown on the recipient page and transitions to expired when time runs out', async () => {
+    const baseNow = new Date('2026-11-30T12:00:00.000Z').getTime();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(baseNow);
+
+    try {
+      const key = await generateDecryptionKey();
+      const encryptedBlob = await encryptBlob(new TextEncoder().encode('hello'), key);
+      const encryptedMetadata = await encryptMetadata(
+        { filename: 'timer.txt', mimeType: 'text/plain' },
+        key,
+      );
+
+      window.history.replaceState({}, '', `/s/tok_timer_123456#${key}`);
+
+      const transport = createInMemoryShareTransport();
+      transport.seedShare({
+        shareToken: 'tok_timer_123456',
+        status: 'active',
+        encryptedMetadata,
+        ciphertextSizeBytes: encryptedBlob.byteLength,
+        expiresAt: new Date(baseNow + 2 * 60 * 1000).toISOString(),
+        blob: encryptedBlob.buffer,
+      });
+
+      render(<App transport={transport} />);
+
+      await screen.findByRole('button', { name: /download & decrypt/i });
+      expect(screen.getByText(/2m 0s remaining/i)).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(65_000);
+      });
+
+      expect(screen.getByText(/55s remaining/i)).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(/this share has expired/i);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

@@ -16,19 +16,30 @@ export function formatBytes(bytes: number): string {
 /**
  * Formats remaining time until an ISO expiry timestamp.
  */
-export function formatRemainingTime(isoString: string): string {
+export function formatRemainingTime(isoString: string, nowMs: number = Date.now()): string {
   const expiresAtMs = new Date(isoString).getTime();
   if (Number.isNaN(expiresAtMs)) {
     return 'Unknown';
   }
-  const diffMs = Math.max(0, expiresAtMs - Date.now());
-  const totalMinutes = Math.floor(diffMs / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0) {
-    return `${hours}h ${minutes}m remaining`;
+  const diffMs = Math.max(0, expiresAtMs - nowMs);
+  const totalSeconds = Math.floor(diffMs / 1000);
+  if (totalSeconds <= 0) {
+    return 'Expired';
   }
-  return `${minutes}m remaining`;
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (days > 0) {
+    return `${days}d ${hours}h ${minutes}m ${seconds}s remaining`;
+  }
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s remaining`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds}s remaining`;
+  }
+  return `${seconds}s remaining`;
 }
 
 /**

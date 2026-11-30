@@ -108,7 +108,7 @@ export function createAxiosShareTransport(
     },
 
     async completeShare(shareToken: string): Promise<void> {
-      await client.post(`/shares/${shareToken}/complete`);
+      await client.post(`/shares/${shareToken}/complete`, {});
     },
 
     async getShare(shareToken: string, options?: RequestOptions): Promise<ShareDetails> {
@@ -147,7 +147,7 @@ export function createAxiosShareTransport(
     },
 
     async burnShare(shareToken: string): Promise<void> {
-      await client.post(`/shares/${shareToken}/burn`);
+      await client.post(`/shares/${shareToken}/burn`, {});
     },
 
     async downloadEncryptedBlob(

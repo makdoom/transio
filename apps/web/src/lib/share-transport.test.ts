@@ -70,4 +70,19 @@ describe('createAxiosShareTransport', () => {
     const transport = createAxiosShareTransport('/api');
     await expect(transport.getShare('missing')).rejects.toMatchObject({ code: 'not_found' });
   });
+
+  it('sends an empty JSON object on completeShare and burnShare POSTs so Fastify does not return 415', async () => {
+    const postSpy = vi.fn().mockResolvedValue({ data: {} });
+    vi.spyOn(axios, 'create').mockReturnValue({
+      get: vi.fn(),
+      post: postSpy,
+    } as never);
+
+    const transport = createAxiosShareTransport('/api');
+    await transport.completeShare('tok_123');
+    await transport.burnShare('tok_123');
+
+    expect(postSpy).toHaveBeenNthCalledWith(1, '/shares/tok_123/complete', {});
+    expect(postSpy).toHaveBeenNthCalledWith(2, '/shares/tok_123/burn', {});
+  });
 });

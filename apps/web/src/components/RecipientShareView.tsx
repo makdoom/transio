@@ -153,6 +153,7 @@ export function RecipientShareView({
 }: RecipientShareViewProps) {
   const keyError = getInitialKeyError(decryptionKey);
   const [state, setState] = useState<RecipientState>({ status: 'loading' });
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     if (keyError) {
@@ -191,6 +192,34 @@ export function RecipientShareView({
       : effectiveState.status === 'error'
         ? effectiveState.details
         : null;
+
+  useEffect(() => {
+    if (!shareDetails || effectiveState.status === 'decrypted') {
+      return;
+    }
+
+    const expiresAtMs = new Date(shareDetails.expiresAt).getTime();
+    const updateTick = () => {
+      const current = Date.now();
+      setNowMs(current);
+      if (!Number.isNaN(expiresAtMs) && current >= expiresAtMs && effectiveState.status === 'ready') {
+        setState({
+          status: 'error',
+          error: new ShareError(
+            'expired',
+            'This Share has expired and its Encrypted Blob has been removed.',
+          ),
+          details: null,
+        });
+      }
+    };
+
+    updateTick();
+    const intervalId = window.setInterval(updateTick, 1000);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [shareDetails, effectiveState.status]);
 
   async function handleDownloadAndDecrypt() {
     if (!shareDetails || effectiveState.status === 'downloading') {
@@ -294,7 +323,7 @@ export function RecipientShareView({
                 </dt>
                 <dd className="flex items-center gap-1.5 font-mono text-sm font-medium text-foreground tabular-nums">
                   <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  <span>{formatRemainingTime(shareDetails.expiresAt)}</span>
+                  <span>{formatRemainingTime(shareDetails.expiresAt, nowMs)}</span>
                 </dd>
               </div>
             </dl>
@@ -365,14 +394,16 @@ export function RecipientShareView({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <Button
-              type="button"
-              onClick={() => triggerBrowserDownload(decryptedFile)}
-              className="cursor-pointer text-xs font-semibold"
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>Download again</span>
-            </Button>
+            {!isBurnedAfterDownload && (
+              <Button
+                type="button"
+                onClick={() => triggerBrowserDownload(decryptedFile)}
+                className="cursor-pointer text-xs font-semibold"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>Download again</span>
+              </Button>
+            )}
 
             <a
               href="/"
