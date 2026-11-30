@@ -32,17 +32,17 @@ import {
 } from '@/lib/shares';
 
 const EXPIRY_OPTIONS: { value: ExpiryPreset; label: string; shortLabel: string }[] = [
-  { value: '1h', label: '1 hour', shortLabel: '1H' },
-  { value: '5h', label: '5 hours', shortLabel: '5H' },
-  { value: '24h', label: '24 hours', shortLabel: '24H' },
-  { value: '7d', label: '7 days', shortLabel: '7D' },
+  { value: '1h', label: '1 hour', shortLabel: '1h' },
+  { value: '5h', label: '5 hours', shortLabel: '5h' },
+  { value: '24h', label: '24 hours', shortLabel: '24h' },
+  { value: '7d', label: '7 days', shortLabel: '7d' },
 ];
 
 const SENDER_STEPS: FlowStep[] = [
-  { num: 1, label: 'Select file', description: 'Up to 100 MB' },
-  { num: 2, label: 'Encrypt locally', description: 'AES-256-GCM' },
-  { num: 3, label: 'Upload blob', description: 'Direct to storage' },
-  { num: 4, label: 'Share link', description: 'Timed or burn' },
+  { num: 1, label: 'Select File', description: 'Choose a file up to 100 MB' },
+  { num: 2, label: 'Encrypt Locally', description: 'Encrypted on your device' },
+  { num: 3, label: 'Upload', description: 'Securely upload encrypted data' },
+  { num: 4, label: 'Share Link', description: 'Set access limits and share' },
 ];
 
 const SENDER_FOOTER_ITEMS = ['AES-256-GCM', '0 B – 100 MB', 'TIMED OR BURN'];
@@ -282,28 +282,28 @@ export function SenderShareView({ transport }: SenderShareViewProps) {
     >
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {shareResult ? 'Share sealed and ready' : 'Choose a file to send'}
+          {shareResult ? 'Share sealed and ready' : 'Share files privately'}
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
           {shareResult
             ? 'Your file is encrypted and stored. Anyone with this Share Link can decrypt it.'
-            : 'A fresh Decryption Key is generated on your device and kept in the URL #fragment.'}
+            : 'Your files are encrypted on your device before upload. Only someone with your unique share link can decrypt and access them.'}
         </p>
       </div>
 
       {!shareResult && (
         <div className="flex flex-col gap-3">
-          <div className="rounded-lg border border-border bg-background/80 p-4">
+          <div className="flex flex-col rounded-lg border border-border bg-background/80 p-4">
             <div className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between">
                 <Label
                   id="expiry-label"
-                  className="flex items-center gap-1.5 font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase"
+                  className="flex items-center gap-1.5 text-sm font-medium tracking-wider text-muted-foreground"
                 >
                   <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                   <span>Expires after</span>
                 </Label>
-                <span className="font-mono text-[11px] text-muted-foreground">
+                <span className="text-muted-foreground text-sm">
                   {EXPIRY_OPTIONS.find((option) => option.value === expiryPreset)?.label}
                 </span>
               </div>
@@ -322,13 +322,11 @@ export function SenderShareView({ transport }: SenderShareViewProps) {
                     <Label
                       key={option.value}
                       htmlFor={itemId}
-                      className={`flex min-h-10 cursor-pointer items-center justify-center rounded-md border px-2 py-2 font-mono text-xs transition-colors ${
-                        isProcessing ? 'cursor-not-allowed opacity-50' : ''
-                      } ${
-                        selected
+                      className={`flex min-h-10 cursor-pointer items-center justify-center rounded-md border px-2 py-2 text-xs transition-colors ${isProcessing ? 'cursor-not-allowed opacity-50' : ''
+                        } ${selected
                           ? 'border-primary bg-primary/12 font-semibold text-primary shadow-xs'
                           : 'border-border bg-card text-muted-foreground hover:border-neutral-600 hover:text-foreground'
-                      }`}
+                        }`}
                     >
                       <RadioGroupItem
                         id={itemId}
@@ -343,28 +341,27 @@ export function SenderShareView({ transport }: SenderShareViewProps) {
               </RadioGroup>
             </div>
 
-            <Separator className="my-3.5" />
+            {/* <Separator className="my-3.5" /> */}
 
-            <div className="flex items-center justify-between gap-4">
+            <div className="mt-3.5 flex items-center justify-between gap-4 pt-3.5">
               <div className="flex items-center gap-3">
                 <div
-                  className={`flex size-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                    burnOnDownload
-                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-400'
-                      : 'border-border bg-card text-muted-foreground'
-                  }`}
+                  className={`flex size-8 shrink-0 items-center justify-center rounded-md border transition-colors ${burnOnDownload
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-400'
+                    : 'border-border bg-card text-muted-foreground'
+                    }`}
                 >
                   <Flame className="h-4 w-4" aria-hidden="true" />
                 </div>
-                <div className="flex flex-col gap-0.5">
+                <div className="flex flex-col gap-1">
                   <Label
                     htmlFor="burn-on-download"
                     className="cursor-pointer text-sm font-medium text-foreground"
                   >
-                    Burn on Download
+                    Burn after download
                   </Label>
                   <p className="text-xs text-muted-foreground">
-                    Permanently delete after first download
+                    Automatically delete the file after its first successful download.
                   </p>
                 </div>
               </div>
@@ -391,8 +388,8 @@ export function SenderShareView({ transport }: SenderShareViewProps) {
             <p className="text-sm font-medium text-foreground">
               Drop a file to encrypt &amp; share
             </p>
-            <p className="mt-1 font-mono text-xs text-muted-foreground tabular-nums">
-              Single file · Greater than 0 bytes up to 100 MB
+            <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+              Single file up to 100 MB
             </p>
             <Button
               asChild

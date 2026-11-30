@@ -328,13 +328,13 @@ export function RecipientShareView({
               </div>
             </dl>
 
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            {/* <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <ShieldCheck className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
               <span>
                 Zero-knowledge transfer: the Decryption Key in your URL #fragment never leaves this
                 device.
               </span>
-            </div>
+            </div> */}
 
             {shareDetails.burnOnDownload && (
               <BurnNoticeBanner message="Burn on Download is enabled — this Share will be permanently deleted after you download it." />

@@ -47,7 +47,7 @@ export function AppHeader({ transport }: AppHeaderProps) {
     <header className="flex h-14 items-center justify-between border-b border-border px-6 sm:px-10">
       <div className="flex items-center gap-2.5">
         <Lock className="h-4 w-4 text-primary" aria-hidden="true" />
-        <span className="text-sm font-semibold tracking-wider uppercase">Transio</span>
+        <span className="text-base font-semibold tracking-wider">Transio</span>
       </div>
 
       <div className="flex items-center gap-2">
