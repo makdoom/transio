@@ -7,7 +7,6 @@ import {
   Flame,
   KeyRound,
   RotateCcw,
-  ShieldCheck,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ShareFlowCard, type FlowStep } from '@/components/ShareFlowCard';

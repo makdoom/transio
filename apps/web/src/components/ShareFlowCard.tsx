@@ -24,7 +24,6 @@ export function ShareFlowCard({
   steps,
   activeStep,
   completed = false,
-  footerItems,
   children,
 }: ShareFlowCardProps) {
   return (
